@@ -1,6 +1,6 @@
 from bs4 import BeautifulSoup
 
-from app.scraper import clean_team_name, extract_match_data, is_test_match
+from app.scraper import clean_team_name, extract_match_data, extract_match_format, is_test_match
 
 
 def test_filters_unofficial_test_from_title():
@@ -50,3 +50,10 @@ def test_known_cricbuzz_team_spelling_variants_are_corrected():
     assert clean_team_name("Puduchery") == "Puducherry"
     assert clean_team_name("Asam") == "Assam"
     assert clean_team_name("Utar Pradesh") == "Uttar Pradesh"
+
+
+
+def test_detects_match_formats():
+    assert extract_match_format("India vs Sri Lanka, 3rd ODI") == "ODI"
+    assert extract_match_format("Stars vs Strikers, Big Bash League") == "League/Domestic"
+    assert extract_match_format("India A vs England A, unofficial Test") is None
