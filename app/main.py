@@ -13,7 +13,8 @@ from .scraper import (
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
-    is_test_match
+    is_test_match,
+    clean_team_name
 )
 
 def fetch_match_detail(match_id):
