@@ -135,7 +135,7 @@ def is_test_match(title, metadata=None):
                 parts.append(str(value))
     text = " ".join(parts)
     return bool(re.search(
-        r"\\b(?:only\\s+)?(?:unofficial\\s+)?test\\b|\\bfirst[- ]class\\b|\\bfour[- ]day\\b",
+        r"\b(?:only\s+)?(?:unofficial\s+)?test\b|\bfirst[- ]class\b|\bfour[- ]day\b",
         text,
         flags=re.I
     ))
@@ -253,8 +253,6 @@ def clean_team_name(name):
     name = re.sub(r'\s+', ' ', name).strip()
     # Remove duplicate words (e.g., "IndiaIndia" -> "India")
     name = re.sub(r'([A-Za-z]+)\1', r'\1', name)
-    # Remove common suffixes
-    name = re.sub(r'\s+Women$', '', name)
     return name
 
 # ----------------------------------------------------------------------
