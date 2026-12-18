@@ -141,6 +141,24 @@ def is_test_match(title, metadata=None):
     ))
 
 
+def extract_match_format(title, metadata=None):
+    """Return a normalized limited-overs format when the source exposes it."""
+    if isinstance(metadata, dict):
+        for key in ("matchFormat", "format", "matchType"):
+            value = metadata.get(key)
+            if isinstance(value, str) and value.strip():
+                normalized = value.strip().upper()
+                if "TEST" not in normalized and "FIRST" not in normalized:
+                    return normalized
+    match = re.search(r"\b(T20I|T20|ODI|OD)\b", title or "", flags=re.I)
+    if match:
+        value = match.group(1).upper()
+        return "ODI" if value == "OD" else value
+    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|hundred)\b", title or "", re.I):
+        return "League/Domestic"
+    return None
+
+
 def extract_live_matches(soup):
     """Extract only live non-Test match cards and enrich them from embedded metadata."""
     matches = []
@@ -248,7 +266,8 @@ def extract_live_matches(soup):
 
         matches.append({
             "id": match_id,
-            "teams": teams[:2],
+            "teams": [clean_team_name(name) for name in teams[:2]],
+            "match_format": extract_match_format(title, metadata),
             "title": title,
             "status": status,
             "start_time": start_time
@@ -260,11 +279,15 @@ def extract_live_matches(soup):
     return result
 
 def clean_team_name(name):
-    """Clean team name by removing duplicates and extra text."""
-    name = re.sub(r'\s+', ' ', name).strip()
-    # Remove duplicate words (e.g., "IndiaIndia" -> "India")
-    name = re.sub(r'([A-Za-z]+)\1', r'\1', name)
-    return name
+    """Normalize known source spelling variants without changing valid names."""
+    name = re.sub(r'\s+', ' ', str(name or '')).strip()
+    aliases = {
+        "puduchery": "Puducherry",
+        "utar pradesh": "Uttar Pradesh",
+        "asam": "Assam",
+    }
+    # Explicit aliases are safer than global repeated-letter removal.
+    return aliases.get(name.casefold(), name)
 
 # ----------------------------------------------------------------------
 # Start time extraction from match page (for enrichment)
