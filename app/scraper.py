@@ -176,7 +176,7 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
         if not raw:
             continue
         key = (node.get("property") or node.get("name") or "").lower()
-        if node.name == "time" or any(token in key for token in ("date", "published", "start")):
+        if node.name == "time" or any(token in key for token in ("date", "start")):
             parsed = extract_match_date({"startDate": raw})
             if parsed:
                 return parsed
