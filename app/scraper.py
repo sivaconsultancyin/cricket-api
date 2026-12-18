@@ -165,34 +165,50 @@ def is_test_match(title, metadata=None):
 
 
 def extract_match_date_from_page(soup, title=None, metadata=None):
-    """Extract an ISO calendar date explicitly displayed by Cricbuzz match details."""
+    """Extract a calendar date only when Cricbuzz explicitly supplies its year/date."""
     date = extract_match_date(metadata)
     if date:
         return date
+
+    # Prefer machine-readable date fields embedded in the page.
+    for node in soup.select("time[datetime], meta[content]"):
+        raw = node.get("datetime") or node.get("content")
+        if not raw:
+            continue
+        key = (node.get("property") or node.get("name") or "").lower()
+        if node.name == "time" or any(token in key for token in ("date", "start")):
+            parsed = extract_match_date({"startDate": raw})
+            if parsed:
+                return parsed
 
     page_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
     month = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
     weekday = r"(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?"
     patterns = (
-        rf"Date\s*&\s*Time\s*:?\s*{weekday}({month}\s+\d{{1,2}})",
-        rf"\bDate\s+{weekday}({month}\s+\d{{1,2}})\b",
-        rf"Match starts at\s+({month}\s+\d{{1,2}})\b",
+        rf"Date\s*&\s*Time\s*:?\s*{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)",
+        rf"\bDate\s+{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
+        rf"Match starts at\s+({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
+        rf"Date\s*&?\s*Time\s*:?\s*(\d{{1,2}}\s+{month}\s+20\d{{2}})",
     )
     date_text = None
     for pattern in patterns:
         match = re.search(pattern, page_text, flags=re.I)
         if match:
-            date_text = match.group(1)
+            date_text = match.group(1).strip()
             break
     if not date_text:
         return None
 
-    year_match = re.search(r"\b(20\d{2})\b", title or "")
+    # Never invent a year: use only one explicitly present in source text/title.
+    year_match = re.search(r"\b(20\d{2})\b", date_text) or re.search(r"\b(20\d{{2}})\b", title or "")
     if not year_match:
         return None
-    for fmt in ("%B %d %Y", "%b %d %Y"):
+    normalized = re.sub(r",\s*", " ", date_text)
+    if not re.search(r"20\d{2}", normalized):
+        normalized = f"{normalized} {year_match.group(1)}"
+    for fmt in ("%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y"):
         try:
-            return datetime.strptime(f"{date_text} {year_match.group(1)}", fmt).date().isoformat()
+            return datetime.strptime(normalized, fmt).date().isoformat()
         except ValueError:
             continue
     return None
