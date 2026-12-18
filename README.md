@@ -5,7 +5,7 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 
 ## Features
 
-- **Live matches** – list of all currently live/upcoming/completed matches.
+- **Live matches** – currently live non-Test matches.
 - **Upcoming fixtures** – paginated upcoming non-Test fixtures; coverage depends on Cricbuzz homepage listings.
 - **Match score** – detailed scorecard for a given match ID.
 - **Lightning fast** – in‑memory caching reduces load on Cricbuzz.
@@ -27,7 +27,8 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 ### Example Requests
 
 ```bash
-curl https://your-domain.vercel.app/live-matches\ncurl 'https://your-domain.vercel.app/upcoming-matches?page=1&per_page=20'
+curl https://your-domain.vercel.app/live-matches
+curl 'https://your-domain.vercel.app/upcoming-matches?page=1&per_page=20'
 curl https://your-domain.vercel.app/score?id=139318
 curl https://your-domain.vercel.app/score/live?id=139318
 ```
