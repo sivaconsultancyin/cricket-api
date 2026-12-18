@@ -233,7 +233,7 @@ def create_app():
 
         incomplete = [
             match for match in page_matches
-            if len(match.get('teams') or []) < 2 or not match.get('start_time')
+            if len(match.get('teams') or []) < 2 or not match.get('start_time') or not match.get('match_date')
         ][:6]
         details_by_id = {}
         if incomplete:
@@ -266,7 +266,7 @@ def create_app():
                     'status': 'Upcoming',
                     'match_format': match.get('match_format') or extract_match_format(title),
                     'start_time': start_time,
-                    'match_date': match.get('match_date') or _match_date_iso(start_time)
+                    'match_date': match.get('match_date') or ((detail or {}).get('match_date')) or _match_date_iso(start_time)
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)
