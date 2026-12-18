@@ -63,22 +63,41 @@ def extract_live_matches(soup):
             continue
         
         # CLEAN THE TITLE
-        # Remove common prefixes
         title = re.sub(r'^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\s*', '', title)
-        # Remove duplicate team names (e.g., "IndiaIndia" -> "India")
-        title = re.sub(r'([A-Za-z]+)\1', r'\1', title)
-        # Clean up whitespace
+        # Add boundaries where Cricbuzz concatenates adjacent labels.
+        title = re.sub(r'([a-z])([A-Z])', r'\1 \2', title)
+        # Collapse an immediately repeated multi-word team label.
+        title = re.sub(
+            r'\b((?:[A-Za-z]+\s+){1,4}[A-Za-z]+)\s+\1\b',
+            r'\1',
+            title,
+            flags=re.I
+        )
+        # Remove accidental repeated characters and normalize whitespace.
+        title = re.sub(r'([A-Za-z])\1{2,}', r'\1', title)
         title = re.sub(r'\s+', ' ', title).strip()
         
-        # Determine status
-        lower_title = title.lower()
-        if 'live' in lower_title:
-            status = "Live"
-        elif any(word in lower_title for word in ['won', 'complete', 'stumps', 'drawn', 'rain']):
-            status = "Completed"
-        else:
-            status = "Upcoming"
-        
+        # Read status from this match's nearest card only. Avoid scanning the
+        # whole page, where another match's LIVE badge could mislabel this one.
+        status = "Upcoming"
+        node = a
+        for _ in range(4):
+            if node is None:
+                break
+            node_text = node.get_text(" ", strip=True)
+            if node_text and len(node_text) <= 500:
+                status_text = node_text.lower()
+                live_badge = node.find(class_=re.compile(r"cb-text-live|live", re.I))
+                # Completion must take precedence over any stale or generic
+                # LIVE badge present in the same Cricbuzz card.
+                if re.search(r"\b(won|completed|complete|abandoned|no\s+result|drawn|match\s+over|stumps)\b", status_text):
+                    status = "Completed"
+                    break
+                if live_badge or re.search(r"\b(live|innings\s+break|in\s+progress)\b", status_text):
+                    status = "Live"
+                    break
+            node = node.parent
+
         # Extract teams - IMPROVED
         teams = []
         

@@ -1,9 +1,8 @@
 import logging
 import time
-from functools import wraps, lru_cache
+from functools import wraps
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from markupsafe import escape
 
 from .config import Config
@@ -35,34 +34,6 @@ def cache_ttl(seconds=Config.CACHE_TTL):
             return result
         return wrapper
     return decorator
-
-# Cache for start times per match ID
-@lru_cache(maxsize=128)
-def get_cached_start_time(match_id):
-    """Fetch and cache start time for a single match."""
-    url = f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
-    soup, error = fetch_page(url)
-    if soup is None:
-        logger.warning(f"Failed to fetch start time for match {match_id}: {error}")
-        return None
-    return extract_start_time_from_match_page(soup)
-
-def enrich_matches_with_start_times(matches):
-    """Enrich a list of matches with start times fetched concurrently."""
-    match_ids = [m['id'] for m in matches]
-    start_times = {}
-    with ThreadPoolExecutor(max_workers=5) as executor:
-        future_to_id = {executor.submit(get_cached_start_time, mid): mid for mid in match_ids}
-        for future in as_completed(future_to_id):
-            mid = future_to_id[future]
-            try:
-                start_times[mid] = future.result()
-            except Exception as e:
-                logger.error(f"Error fetching start time for match {mid}: {e}")
-                start_times[mid] = None
-    for match in matches:
-        match['start_time'] = start_times.get(match['id'])
-    return matches
 
 def create_app():
     app = Flask(__name__)
@@ -107,18 +78,29 @@ def create_app():
             else:
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
+        # The homepage already contains the live-match listing. Do not make
+        # one extra scorecard request per match: that N+1 pattern caused
+        # Gunicorn workers and Render health checks to time out.
         matches = extract_live_matches(soup)
-        matches = enrich_matches_with_start_times(matches)
-        
+
         clean_matches = []
         for m in matches:
-            clean_matches.append({
-                'id': m['id'],
-                'teams': m.get('teams', []),
-                'title': m['title'],
-                'status': m['status'],
-                'start_time': m.get('start_time')
-            })
+            # Only return matches explicitly identified as currently in play.
+            if str(m.get('status', '')).strip().lower() != 'live':
+                continue
+            try:
+                clean_matches.append({
+                    'id': int(m['id']),
+                    'teams': m.get('teams', [])[:2],
+                    'title': m['title'],
+                    'status': 'Live',
+                    'start_time': m.get('start_time')
+                })
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.warning("Skipping malformed live match entry: %s", exc)
+                continue
+
+        logger.info("Returning %s currently live matches", len(clean_matches))
         return success_response({'matches': clean_matches})
 
     @app.route('/matches/<int:match_id>/live', methods=['GET'])
