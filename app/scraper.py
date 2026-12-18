@@ -183,7 +183,7 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
 
     page_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
     month = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-    weekday = r"(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?"
+    weekday = r"(?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?"
     patterns = (
         rf"Date\s*&\s*Time\s*:?\s*{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)",
         rf"\bDate\s+{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
