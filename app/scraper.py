@@ -274,15 +274,15 @@ def extract_match_data(soup):
         title = soup.title.get_text(" ", strip=True).split("|")[0].strip()
 
     if title:
-        title = re.sub(r'\\s+', ' ', title).strip()
+        title = re.sub(r'\s+', ' ', title).strip()
         title = re.sub(
-            r'\\s*[-|]\\s*(Live Cricket Score|Scorecard|Commentary).*$', '',
+            r'\s*[-|]\s*(Live Cricket Score|Scorecard|Commentary).*$', '',
             title, flags=re.I
         ).strip()
 
     teams = []
     if title:
-        team_match = re.search(r'(.+?)\\s+vs\\s+(.+?)(?:,|$)', title, flags=re.I)
+        team_match = re.search(r'(.+?)\s+vs\s+(.+?)(?:,|$)', title, flags=re.I)
         if team_match:
             teams = [
                 clean_team_name(team_match.group(1)),
