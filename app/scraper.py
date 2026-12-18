@@ -186,7 +186,7 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
     weekday = r"(?:(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?),?\s+)?"
     patterns = (
         rf"Date\s*&\s*Time\s*:?\s*{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)",
-        rf"\bDate\s+{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
+        rf"\bDate\s*:?\s+{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
         rf"Match starts at\s+({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
         rf"Date\s*&?\s*Time\s*:?\s*(\d{{1,2}}\s+{month}\s+20\d{{2}})",
     )
