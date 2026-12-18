@@ -200,7 +200,7 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
         return None
 
     # Never invent a year: use only one explicitly present in source text/title.
-    year_match = re.search(r"\b(20\d{2})\b", date_text) or re.search(r"\b(20\d{{2}})\b", title or "")
+    year_match = re.search(r"\b(20\d{2})\b", date_text) or re.search(r"\b(20\d{2})\b", title or "")
     if not year_match:
         return None
     normalized = re.sub(r",\s*", " ", date_text)
