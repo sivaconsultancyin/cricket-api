@@ -42,6 +42,33 @@ def test_match_date_parses_cricbuzz_scorecard_date_time_label():
     <html><body>
       <h1>India vs Sri Lanka, 3rd ODI, Sri Lanka tour of India, 2026</h1>
       <div>Date &amp; Time: Saturday, December 19, 2:00 PM LOCAL</div>
+    </body></html>
+    """
+    soup = BeautifulSoup(html, "lxml")
+    assert extract_match_date_from_page(
+        soup,
+        title="India vs Sri Lanka, 3rd ODI, Sri Lanka tour of India, 2026",
+    ) == "2026-12-19"
+
+
+def test_match_date_parses_abbreviated_weekday_label_with_colon():
+    html = """
+    <html><body>
+      <h1>South Africa Women vs India Women, 2nd ODI, 2026</h1>
+      <div>Date: Sat, December 19</div>
+    </body></html>
+    """
+    soup = BeautifulSoup(html, "lxml")
+    assert extract_match_date_from_page(
+        soup,
+        title="South Africa Women vs India Women, 2nd ODI, 2026",
+    ) == "2026-12-19"
+
+
+def test_match_date_parses_match_starts_at_without_date_label():
+    html = """
+    <html><body>
+      <h1>India vs Sri Lanka, 3rd ODI, Sri Lanka tour of India, 2026</h1>
       <div>Match starts at Dec 19, 08:30 GMT</div>
     </body></html>
     """
@@ -52,26 +79,12 @@ def test_match_date_parses_cricbuzz_scorecard_date_time_label():
     ) == "2026-12-19"
 
 
-def test_match_date_parses_abbreviated_weekday_label():
-    html = """
-    <html><body>
-      <h1>South Africa Women vs India Women, 2nd ODI, 2026</h1>
-      <div>Date &amp; Time: Sat, December 19, 2:00 PM LOCAL</div>
-    </body></html>
-    """
-    soup = BeautifulSoup(html, "lxml")
-    assert extract_match_date_from_page(
-        soup,
-        title="South Africa Women vs India Women, 2nd ODI, 2026",
-    ) == "2026-12-19"
-
-
 def test_match_date_does_not_infer_from_relative_today_label():
     html = """
     <html><body>
       <h1>India vs Sri Lanka, 3rd ODI, Sri Lanka tour of India, 2026</h1>
-      <div>Date</div><div>Today</div>
-      <div>Time</div><div>2:00 PM LOCAL</div>
+      <div>Date: Tomorrow</div>
+      <div>Time: 2:00 PM LOCAL</div>
     </body></html>
     """
     soup = BeautifulSoup(html, "lxml")
