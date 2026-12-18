@@ -1,4 +1,6 @@
 import re
+import json
+from datetime import datetime, timezone
 import random
 import requests
 import logging
@@ -38,112 +40,183 @@ def fetch_page(url):
 # ----------------------------------------------------------------------
 # Live matches extraction with title cleaning
 # ----------------------------------------------------------------------
-def extract_live_matches(soup):
-    """Extract live matches from the Cricbuzz homepage using anchor tags."""
-    matches = []
-    all_links = soup.find_all('a', href=True)
-    logger.debug(f"Found {len(all_links)} total links on the page")
-    
-    for a in all_links:
-        href = a['href']
-        if '/live-cricket-scores/' not in href:
+def _walk_match_metadata(value, match_id):
+    """Find structured Cricbuzz match metadata embedded in homepage scripts."""
+    if isinstance(value, dict):
+        info = value.get("matchInfo") if isinstance(value.get("matchInfo"), dict) else value
+        candidate_id = info.get("matchId") or info.get("match_id")
+        if str(candidate_id or "") == str(match_id):
+            return info
+        for child in value.values():
+            found = _walk_match_metadata(child, match_id)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = _walk_match_metadata(child, match_id)
+            if found:
+                return found
+    return None
+
+
+def _homepage_match_metadata(soup, match_id):
+    """Read structured match details without issuing per-match HTTP requests."""
+    for script in soup.find_all("script"):
+        raw = script.string or script.get_text()
+        if not raw or "matchId" not in raw:
             continue
-        match = re.search(r'/live-cricket-scores/(\d+)', href)
+        candidates = [raw.strip()]
+        # Some server-rendered payloads wrap JSON in a JavaScript assignment.
+        first = raw.find("{")
+        last = raw.rfind("}")
+        if first >= 0 and last > first:
+            candidates.append(raw[first:last + 1])
+        for candidate in candidates:
+            try:
+                payload = json.loads(candidate)
+            except (TypeError, ValueError):
+                continue
+            found = _walk_match_metadata(payload, match_id)
+            if found:
+                return found
+    return None
+
+
+def _metadata_team_name(team):
+    if isinstance(team, dict):
+        return (team.get("teamName") or team.get("name") or
+                team.get("teamSName") or team.get("shortName"))
+    return team if isinstance(team, str) else None
+
+
+def _metadata_start_time(metadata):
+    if not metadata:
+        return None
+    value = metadata.get("startDate") or metadata.get("startTime") or metadata.get("start_time")
+    if value is None:
+        return None
+    try:
+        # Cricbuzz match-list payloads commonly encode startDate in epoch ms.
+        numeric = int(value)
+        if numeric > 10_000_000_000:
+            return datetime.fromtimestamp(numeric / 1000, tz=timezone.utc).isoformat()
+        if numeric > 1_000_000_000:
+            return datetime.fromtimestamp(numeric, tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass
+    return str(value).strip() or None
+
+
+def _card_team_names(card):
+    """Extract both team labels from the match card's dedicated team nodes."""
+    names = []
+    selectors = (
+        "[class*='hmscg-tm-nm']",
+        "[class*='team-name']",
+        "[data-testid*='team-name']",
+    )
+    for selector in selectors:
+        for element in card.select(selector):
+            name = re.sub(r"\s+", " ", element.get_text(" ", strip=True)).strip()
+            if name and name not in names:
+                names.append(name)
+            if len(names) == 2:
+                return names
+    return names
+
+
+def extract_live_matches(soup):
+    """Extract only live match cards and enrich them from embedded metadata."""
+    matches = []
+    all_links = soup.find_all("a", href=True)
+    logger.debug("Found %s total links on the page", len(all_links))
+
+    for anchor in all_links:
+        href = anchor.get("href", "")
+        if "/live-cricket-scores/" not in href:
+            continue
+        match = re.search(r"/live-cricket-scores/(\d+)", href)
         if not match:
             continue
         match_id = int(match.group(1))
-        
-        # Get title
-        title_attr = a.get('title', '')
-        if title_attr:
-            title = title_attr
-        else:
-            title = a.get_text(strip=True)
+
+        title = anchor.get("title") or anchor.get_text(" ", strip=True)
         if not title:
             continue
-        
-        # CLEAN THE TITLE
-        title = re.sub(r'^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\s*', '', title)
-        # Add boundaries where Cricbuzz concatenates adjacent labels.
-        title = re.sub(r'([a-z])([A-Z])', r'\1 \2', title)
-        # Collapse an immediately repeated multi-word team label.
-        title = re.sub(
-            r'\b((?:[A-Za-z]+\s+){1,4}[A-Za-z]+)\s+\1\b',
-            r'\1',
-            title,
-            flags=re.I
-        )
-        # Remove accidental repeated characters and normalize whitespace.
-        title = re.sub(r'([A-Za-z])\1{2,}', r'\1', title)
-        title = re.sub(r'\s+', ' ', title).strip()
-        
-        # Read status from this match's nearest card only. Avoid scanning the
-        # whole page, where another match's LIVE badge could mislabel this one.
+        title = re.sub(r"^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\s*", "", title, flags=re.I)
+        title = re.sub(r"([a-z])([A-Z])", r"\1 \2", title)
+        title = re.sub(r"\s+", " ", title).strip()
+
+        # Inspect only this match card; completion text always beats a LIVE badge.
         status = "Upcoming"
-        node = a
-        for _ in range(4):
-            if node is None:
+        card = anchor
+        for _ in range(5):
+            if card is None:
                 break
-            node_text = node.get_text(" ", strip=True)
-            if node_text and len(node_text) <= 500:
-                status_text = node_text.lower()
-                live_badge = node.find(class_=re.compile(r"cb-text-live|live", re.I))
-                # Completion must take precedence over any stale or generic
-                # LIVE badge present in the same Cricbuzz card.
-                if re.search(r"\b(won|completed|complete|abandoned|no\s+result|drawn|match\s+over|stumps)\b", status_text):
+            card_text = card.get_text(" ", strip=True)
+            if card_text and len(card_text) <= 700:
+                normalized = card_text.lower()
+                if re.search(
+                    r"\b(won|completed|complete|abandoned|no\s+result|drawn|match\s+over|stumps)\b",
+                    normalized
+                ):
                     status = "Completed"
                     break
-                if live_badge or re.search(r"\b(live|innings\s+break|in\s+progress)\b", status_text):
+                live_badge = card.find(class_=re.compile(r"cb-text-live|live", re.I))
+                if live_badge or re.search(r"\b(live|innings\s+break|in\s+progress)\b", normalized):
                     status = "Live"
                     break
-            node = node.parent
+            card = card.parent
 
-        # Extract teams - IMPROVED
-        teams = []
-        
-        # Method 1: Look for "Team vs Team" pattern
-        vs_match = re.search(r'([A-Za-z\s]+?)\s+vs\s+([A-Za-z\s]+)', title, re.I)
-        if vs_match:
-            teams = [clean_team_name(vs_match.group(1)), clean_team_name(vs_match.group(2))]
-        else:
-            # Method 2: Extract from title
-            # Common team names mapping
+        metadata = _homepage_match_metadata(soup, match_id)
+        team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
+        team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
+        teams = [name for name in (team1, team2) if name]
+        if len(teams) < 2:
+            card = anchor
+            for _ in range(5):
+                if card is None:
+                    break
+                teams = _card_team_names(card)
+                if len(teams) >= 2:
+                    break
+                card = card.parent
+
+        # Abbreviations are a last resort only for ordinary senior teams.
+        if len(teams) < 2 and not re.search(r"\b(women|u19|under.?19|a team|academy)\b", title, re.I):
             team_map = {
-                'IND': 'India', 'NZ': 'New Zealand', 'AUS': 'Australia', 
-                'ENG': 'England', 'SA': 'South Africa', 'PAK': 'Pakistan',
-                'SL': 'Sri Lanka', 'WI': 'West Indies', 'BAN': 'Bangladesh',
-                'ZIM': 'Zimbabwe', 'AFG': 'Afghanistan', 'IRE': 'Ireland'
+                "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
+                "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
+                "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
+                "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
             }
-            # Look for codes in title
-            for code, full_name in team_map.items():
-                if code in title.upper():
-                    teams.append(full_name)
-                    if len(teams) >= 2:
+            codes = re.findall(r"\b(" + "|".join(team_map) + r")\b", title.upper())
+            teams = list(dict.fromkeys(team_map[code] for code in codes))[:2]
+
+        start_time = _metadata_start_time(metadata)
+        if not start_time:
+            card = anchor
+            for _ in range(5):
+                if card is None:
+                    break
+                time_elem = card.find(["time", "span", "div"], class_=re.compile(r"sch-date|match-time|start-time", re.I))
+                if time_elem:
+                    start_time = time_elem.get("datetime") or time_elem.get_text(" ", strip=True)
+                    if start_time:
                         break
-        
-        # Get start time from nearby elements
-        start_time = None
-        parent = a.find_parent()
-        if parent:
-            # Look for time elements
-            time_elem = parent.find('span', class_='sch-date')
-            if not time_elem:
-                time_elem = parent.find('div', class_='cb-font-12')
-            if time_elem:
-                start_time = time_elem.get_text(strip=True)
-        
+                card = card.parent
+
         matches.append({
-            'id': match_id,
-            'teams': teams[:2],  # Only keep first two
-            'title': title,
-            'status': status,
-            'start_time': start_time
+            "id": match_id,
+            "teams": teams[:2],
+            "title": title,
+            "status": status,
+            "start_time": start_time
         })
-    
-    # Remove duplicates
-    unique = {m['id']: m for m in matches}
+
+    unique = {item["id"]: item for item in matches}
     result = list(unique.values())
-    logger.info(f"Extracted {len(result)} unique matches")
+    logger.info("Extracted %s unique matches", len(result))
     return result
 
 def clean_team_name(name):
