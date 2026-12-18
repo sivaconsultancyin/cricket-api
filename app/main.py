@@ -13,7 +13,8 @@ from .scraper import (
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
-    is_test_match
+    is_test_match,
+    clean_team_name
 )
 
 def fetch_match_detail(match_id):
@@ -59,6 +60,17 @@ def cache_ttl(seconds=Config.CACHE_TTL):
         return wrapper
     return decorator
 
+def _match_date_iso(start_time):
+    """Return an ISO date only when the source provides a parseable date."""
+    if not start_time:
+        return None
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(start_time).replace('Z', '+00:00')).date().isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
 def create_app():
     app = Flask(__name__)
     app.config.from_object(Config)
@@ -72,6 +84,7 @@ def create_app():
             'endpoints': [
                 '/health',
                 '/live-matches',
+                '/upcoming-matches?page=1&per_page=20',
                 '/matches/{id}/live',
                 '/matches/{id}/score',
                 '/score?id={id} (legacy)',
@@ -188,39 +201,55 @@ def create_app():
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz')
             return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch upcoming matches')
 
+        # Paginate the complete fixture list, not just the first eight cards.
+        # Keep a conservative page size to protect the free Render worker.
+        try:
+            page = max(1, int(request.args.get('page', '1')))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            per_page = min(50, max(1, int(request.args.get('per_page', '20'))))
+        except (TypeError, ValueError):
+            per_page = 20
+
         matches = extract_live_matches(soup)
         scheduled = [
             m for m in matches
             if str(m.get('status', '')).strip().lower() == 'upcoming'
-        ][:8]
+            and not is_test_match(m.get('title', ''))
+        ]
+        total = len(scheduled)
+        total_pages = (total + per_page - 1) // per_page
+        start_index = (page - 1) * per_page
+        page_matches = scheduled[start_index:start_index + per_page]
 
-        # Resolve missing team labels/times for a small bounded subset only.
+        # Resolve missing team labels/times for at most six records per page.
         def enrich(match):
             match_id = int(match['id'])
             detail_soup, detail, detail_error = fetch_match_detail(match_id)
             if detail_soup is None:
-                logger.warning(
-                    "Upcoming metadata enrichment failed for match %s: %s",
-                    match_id, detail_error
-                )
+                logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
             return match_id, detail
 
+        incomplete = [
+            m for m in page_matches
+            if len(m.get('teams') or []) < 2 or not m.get('start_time')
+        ][:6]
         details_by_id = {}
-        if scheduled:
+        if incomplete:
             with ThreadPoolExecutor(max_workers=3) as executor:
-                futures = [executor.submit(enrich, m) for m in scheduled[:6]
-                           if len(m.get('teams') or []) < 2 or not m.get('start_time')]
+                futures = [executor.submit(enrich, m) for m in incomplete]
                 for future in as_completed(futures):
                     try:
                         match_id, detail = future.result()
                         if detail:
                             details_by_id[match_id] = detail
                     except Exception:
-                        logger.exception("Unexpected upcoming match enrichment error")
+                        logger.exception("Unexpected upcoming match metadata enrichment error")
 
         result = []
-        for match in scheduled:
+        for match in page_matches:
             detail = details_by_id.get(int(match['id']))
             title = (detail or {}).get('title') or match.get('title') or ''
             if is_test_match(title):
@@ -228,19 +257,32 @@ def create_app():
             teams = match.get('teams') or []
             if len(teams) < 2 and detail and len(detail.get('teams') or []) >= 2:
                 teams = detail['teams'][:2]
+            teams = [clean_team_name(name) for name in teams[:2]]
             start_time = match.get('start_time') or ((detail or {}).get('start_time'))
             try:
                 result.append({
                     'id': int(match['id']),
-                    'teams': teams[:2],
+                    'teams': teams,
                     'title': title,
                     'status': 'Upcoming',
-                    'start_time': start_time
+                    'match_format': match.get('match_format'),
+                    'start_time': start_time,
+                    'match_date': _match_date_iso(start_time)
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)
-        logger.info("Returning %s upcoming non-Test matches", len(result))
-        return success_response({'matches': result})
+        logger.info("Returning %s upcoming non-Test matches (page %s/%s)", len(result), page, total_pages)
+        return success_response({
+            'matches': result,
+            'pagination': {
+                'page': page,
+                'per_page': per_page,
+                'total': total,
+                'total_pages': total_pages,
+                'has_next': page < total_pages,
+                'has_previous': page > 1
+            }
+        })
 
     @app.route('/matches/<int:match_id>/live', methods=['GET'])
     @cache_ttl(5)

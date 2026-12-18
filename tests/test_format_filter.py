@@ -1,6 +1,6 @@
 from bs4 import BeautifulSoup
 
-from app.scraper import clean_team_name, extract_match_data, is_test_match
+from app.scraper import clean_team_name, extract_match_data, extract_match_format, is_test_match
 
 
 def test_filters_unofficial_test_from_title():
@@ -37,3 +37,23 @@ def test_marks_empty_scorecard_unavailable():
     data = extract_match_data(soup)
     assert data["scorecard_available"] is False
     assert data["scorecard_status"] == "unavailable"
+
+
+
+def test_team_name_normalization_does_not_collapse_valid_repeated_letters():
+    assert clean_team_name("Puducherry") == "Puducherry"
+    assert clean_team_name("Assam") == "Assam"
+    assert clean_team_name("Uttar Pradesh") == "Uttar Pradesh"
+
+
+def test_known_cricbuzz_team_spelling_variants_are_corrected():
+    assert clean_team_name("Puduchery") == "Puducherry"
+    assert clean_team_name("Asam") == "Assam"
+    assert clean_team_name("Utar Pradesh") == "Uttar Pradesh"
+
+
+
+def test_detects_match_formats():
+    assert extract_match_format("India vs Sri Lanka, 3rd ODI") == "ODI"
+    assert extract_match_format("Stars vs Strikers, Big Bash League") == "League/Domestic"
+    assert extract_match_format("India A vs England A, unofficial Test") is None
