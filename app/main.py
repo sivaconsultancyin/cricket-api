@@ -176,6 +176,72 @@ def create_app():
         logger.info("Returning %s currently live matches", len(clean_matches))
         return success_response({'matches': clean_matches})
 
+    @app.route('/upcoming-matches', methods=['GET'])
+    @cache_ttl(60)
+    def upcoming_matches():
+        """Return scheduled non-Test matches for the worldwide fixtures view."""
+        soup, error = fetch_page(f"{Config.CRICBUZZ_URL}/")
+        if soup is None:
+            if error == "timeout":
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
+            elif error == "connection_error":
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz')
+            return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch upcoming matches')
+
+        matches = extract_live_matches(soup)
+        scheduled = [
+            m for m in matches
+            if str(m.get('status', '')).strip().lower() == 'upcoming'
+        ][:8]
+
+        # Resolve missing team labels/times for a small bounded subset only.
+        def enrich(match):
+            match_id = int(match['id'])
+            detail_soup, detail, detail_error = fetch_match_detail(match_id)
+            if detail_soup is None:
+                logger.warning(
+                    "Upcoming metadata enrichment failed for match %s: %s",
+                    match_id, detail_error
+                )
+                return match_id, None
+            return match_id, detail
+
+        details_by_id = {}
+        if scheduled:
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                futures = [executor.submit(enrich, m) for m in scheduled[:6]
+                           if len(m.get('teams') or []) < 2 or not m.get('start_time')]
+                for future in as_completed(futures):
+                    try:
+                        match_id, detail = future.result()
+                        if detail:
+                            details_by_id[match_id] = detail
+                    except Exception:
+                        logger.exception("Unexpected upcoming match enrichment error")
+
+        result = []
+        for match in scheduled:
+            detail = details_by_id.get(int(match['id']))
+            title = (detail or {}).get('title') or match.get('title') or ''
+            if is_test_match(title):
+                continue
+            teams = match.get('teams') or []
+            if len(teams) < 2 and detail and len(detail.get('teams') or []) >= 2:
+                teams = detail['teams'][:2]
+            start_time = match.get('start_time') or ((detail or {}).get('start_time'))
+            try:
+                result.append({
+                    'id': int(match['id']),
+                    'teams': teams[:2],
+                    'title': title,
+                    'status': 'Upcoming',
+                    'start_time': start_time
+                })
+            except (KeyError, TypeError, ValueError):
+                logger.warning("Skipping malformed upcoming match entry: %s", match)
+        logger.info("Returning %s upcoming non-Test matches", len(result))
+        return success_response({'matches': result})
+
     @app.route('/matches/<int:match_id>/live', methods=['GET'])
     @cache_ttl(5)
     def match_live(match_id):
