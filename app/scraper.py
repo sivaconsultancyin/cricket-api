@@ -145,6 +145,13 @@ def extract_live_matches(soup):
             continue
         title = re.sub(r"^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\s*", "", title, flags=re.I)
         title = re.sub(r"([a-z])([A-Z])", r"\1 \2", title)
+        title = re.sub(
+            r"\b((?:[A-Za-z]+\s+){1,4}[A-Za-z]+)\s+\1\b",
+            r"\1",
+            title,
+            flags=re.I
+        )
+        title = re.sub(r"([A-Za-z])\1{2,}", r"\1", title)
         title = re.sub(r"\s+", " ", title).strip()
 
         # Inspect only this match card; completion text always beats a LIVE badge.
