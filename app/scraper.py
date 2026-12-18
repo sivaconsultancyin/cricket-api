@@ -70,11 +70,27 @@ def extract_live_matches(soup):
         # Clean up whitespace
         title = re.sub(r'\s+', ' ', title).strip()
         
-        # Determine status
-        lower_title = title.lower()
-        if 'live' in lower_title:
+        # Determine status from the match card, not only its title.
+        # Cricbuzz commonly puts the LIVE badge beside the title in a parent
+        # card element. Walk a few ancestors, preferring explicit live badges.
+        card_text = title
+        node = a
+        for _ in range(4):
+            if node is None:
+                break
+            node_text = node.get_text(" ", strip=True)
+            if node_text:
+                card_text = node_text
+            node = node.parent
+
+        status_text = " ".join([
+            card_text,
+            " ".join(str(x) for x in a.get("class", []))
+        ]).lower()
+        live_badge = a.find_parent(class_=re.compile(r"cb-text-live|live", re.I))
+        if live_badge or re.search(r"\\b(live|innings\\s+break|in\\s+progress)\\b", status_text):
             status = "Live"
-        elif any(word in lower_title for word in ['won', 'complete', 'stumps', 'drawn', 'rain']):
+        elif re.search(r"\\b(won|completed|complete|abandoned|no\\s+result|drawn)\\b", status_text):
             status = "Completed"
         else:
             status = "Upcoming"
