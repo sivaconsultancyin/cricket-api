@@ -44,5 +44,17 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["status"], "Completed")
 
 
+    def test_collapses_repeated_team_labels_in_card_title(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/67890/t20">India A WomenIndia A WomenEngland A WomenEngland A Women</a>
+          <span class="cb-text-live">Live</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["title"], "India A Women England A Women")
+
+
 if __name__ == "__main__":
     unittest.main()
