@@ -163,6 +163,40 @@ def is_test_match(title, metadata=None):
     ))
 
 
+
+def extract_match_date_from_page(soup, title=None, metadata=None):
+    """Extract an ISO calendar date explicitly displayed by Cricbuzz match details."""
+    date = extract_match_date(metadata)
+    if date:
+        return date
+
+    page_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+    month = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    weekday = r"(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?"
+    patterns = (
+        rf"Date\s*&\s*Time\s*:?\s*{weekday}({month}\s+\d{{1,2}})",
+        rf"\bDate\s+{weekday}({month}\s+\d{{1,2}})\b",
+        rf"Match starts at\s+({month}\s+\d{{1,2}})\b",
+    )
+    date_text = None
+    for pattern in patterns:
+        match = re.search(pattern, page_text, flags=re.I)
+        if match:
+            date_text = match.group(1)
+            break
+    if not date_text:
+        return None
+
+    year_match = re.search(r"\b(20\d{2})\b", title or "")
+    if not year_match:
+        return None
+    for fmt in ("%B %d %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(f"{date_text} {year_match.group(1)}", fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
 def extract_match_format(title, metadata=None):
     """Return a normalized limited-overs format when the source exposes it."""
     if isinstance(metadata, dict):
@@ -372,6 +406,7 @@ def extract_match_data(soup):
     batting = extract_batting(soup)
     bowling = extract_bowling(soup)
     start_time = extract_start_time_from_match_page(soup)
+    match_date = extract_match_date_from_page(soup, title=title)
     scorecard_available = bool(current_score or batting or bowling)
 
     return {
@@ -381,6 +416,7 @@ def extract_match_data(soup):
         'scorecard_available': scorecard_available,
         'scorecard_status': 'available' if scorecard_available else 'unavailable',
         'start_time': start_time,
+        'match_date': match_date,
         'current_score': current_score,
         'run_rate': run_rate,
         'batting': batting,

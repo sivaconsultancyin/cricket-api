@@ -229,11 +229,24 @@ def create_app():
             if detail_soup is None:
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
+            # The scorecard page may omit the calendar date. Cricbuzz's match
+            # facts page exposes a dedicated Date field, so use it as a
+            # date-only fallback rather than deriving a date from clock text.
+            if not detail.get('match_date'):
+                facts_soup, facts_error = fetch_page(
+                    f"{Config.CRICBUZZ_URL}/cricket-match-facts/{match_id}"
+                )
+                if facts_soup is not None:
+                    facts = extract_match_data(facts_soup)
+                    if facts.get('match_date'):
+                        detail['match_date'] = facts['match_date']
+                else:
+                    logger.debug("Match facts date lookup failed for %s: %s", match_id, facts_error)
             return match_id, detail
 
         incomplete = [
             match for match in page_matches
-            if len(match.get('teams') or []) < 2 or not match.get('start_time')
+            if len(match.get('teams') or []) < 2 or not match.get('start_time') or not match.get('match_date')
         ][:6]
         details_by_id = {}
         if incomplete:
@@ -266,7 +279,7 @@ def create_app():
                     'status': 'Upcoming',
                     'match_format': match.get('match_format') or extract_match_format(title),
                     'start_time': start_time,
-                    'match_date': match.get('match_date') or _match_date_iso(start_time)
+                    'match_date': match.get('match_date') or ((detail or {}).get('match_date')) or _match_date_iso(start_time)
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)
