@@ -14,7 +14,8 @@ from .scraper import (
     extract_start_time_from_match_page,
     extract_match_data,
     is_test_match,
-    clean_team_name
+    clean_team_name,
+    extract_match_format
 )
 
 def fetch_match_detail(match_id):
@@ -84,6 +85,7 @@ def create_app():
             'endpoints': [
                 '/health',
                 '/live-matches',
+                '/upcoming-matches?page=1&per_page=20',
                 '/matches/{id}/live',
                 '/matches/{id}/score',
                 '/score?id={id} (legacy)',
@@ -262,9 +264,9 @@ def create_app():
                     'teams': teams,
                     'title': title,
                     'status': 'Upcoming',
-                    'match_format': match.get('match_format'),
+                    'match_format': match.get('match_format') or extract_match_format(title),
                     'start_time': start_time,
-                    'match_date': _match_date_iso(start_time)
+                    'match_date': match.get('match_date') or _match_date_iso(start_time)
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)

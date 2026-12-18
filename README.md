@@ -20,7 +20,7 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 | `/` | GET | API information and available endpoints. |
 | `/health` | GET | Health check with uptime and version. |
 | `/live-matches` | GET | Returns currently live non-Test matches. |
-| `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming non-Test fixtures with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
+| `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming non-Test fixtures with teams, normalized format, start time, and source-backed ISO match date when available. `per_page` is capped at 50. |
 | `/score?id={match_id}` | GET | Returns legacy score format (used by older bots). |
 | `/score/live?id={match_id}` | GET | Returns detailed live score in a structured format. |
 
