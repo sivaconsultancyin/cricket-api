@@ -229,6 +229,19 @@ def create_app():
             if detail_soup is None:
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
+            # The scorecard page may omit the calendar date. Cricbuzz's match
+            # facts page exposes a dedicated Date field, so use it as a
+            # date-only fallback rather than deriving a date from clock text.
+            if not detail.get('match_date'):
+                facts_soup, facts_error = fetch_page(
+                    f"{Config.CRICBUZZ_URL}/cricket-match-facts/{match_id}"
+                )
+                if facts_soup is not None:
+                    facts = extract_match_data(facts_soup)
+                    if facts.get('match_date'):
+                        detail['match_date'] = facts['match_date']
+                else:
+                    logger.debug("Match facts date lookup failed for %s: %s", match_id, facts_error)
             return match_id, detail
 
         incomplete = [
