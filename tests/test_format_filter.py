@@ -37,3 +37,16 @@ def test_marks_empty_scorecard_unavailable():
     data = extract_match_data(soup)
     assert data["scorecard_available"] is False
     assert data["scorecard_status"] == "unavailable"
+
+
+
+def test_team_name_normalization_does_not_collapse_valid_repeated_letters():
+    assert clean_team_name("Puducherry") == "Puducherry"
+    assert clean_team_name("Assam") == "Assam"
+    assert clean_team_name("Uttar Pradesh") == "Uttar Pradesh"
+
+
+def test_known_cricbuzz_team_spelling_variants_are_corrected():
+    assert clean_team_name("Puduchery") == "Puducherry"
+    assert clean_team_name("Asam") == "Assam"
+    assert clean_team_name("Utar Pradesh") == "Uttar Pradesh"
