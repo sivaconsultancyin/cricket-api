@@ -15,6 +15,28 @@ from .scraper import (
     extract_match_data
 )
 
+def fetch_match_detail(match_id):
+    """Try Cricbuzz's supported match-page URL variants and accept only a real match page."""
+    paths = (
+        f"/live-cricket-scorecard/{match_id}",
+        f"/live-cricket-scores/{match_id}",
+        f"/live-cricket-full-commentary/{match_id}",
+        f"/cricket-match-facts/{match_id}",
+    )
+    last_error = "http_404"
+    for path in paths:
+        soup, error = fetch_page(f"{Config.CRICBUZZ_URL}{path}")
+        if soup is None:
+            last_error = error or last_error
+            if error in ("timeout", "connection_error"):
+                return None, None, error
+            continue
+        data = extract_match_data(soup)
+        if data.get("title"):
+            return soup, data, None
+    return None, None, last_error
+
+
 # Setup logging
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -95,15 +117,13 @@ def create_app():
 
         def enrich_incomplete_match(match):
             match_id = int(match['id'])
-            detail_url = f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
-            detail_soup, detail_error = fetch_page(detail_url)
+            detail_soup, detail, detail_error = fetch_match_detail(match_id)
             if detail_soup is None:
                 logger.warning(
-                    "Metadata enrichment failed for match %s: %s",
+                    "Metadata enrichment failed for match %s across Cricbuzz URL variants: %s",
                     match_id, detail_error
                 )
                 return match_id, None
-            detail = extract_match_data(detail_soup)
             return match_id, detail
 
         if incomplete:
@@ -153,8 +173,7 @@ def create_app():
     @cache_ttl(5)
     def match_live(match_id):
         """Return live score for a specific match."""
-        url = f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
-        soup, error = fetch_page(url)
+        soup, data, error = fetch_match_detail(match_id)
         if soup is None:
             if error == "timeout":
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
@@ -164,8 +183,6 @@ def create_app():
                 return error_response(404, 'MATCH_NOT_FOUND', f'No match found with id {match_id}')
             else:
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch match data')
-
-        data = extract_match_data(soup)
 
         if not data.get('title'):
             return error_response(404, 'MATCH_NOT_FOUND', f'No match found with id {match_id}')
@@ -201,8 +218,7 @@ def create_app():
         except ValueError:
             return json_error_response()
 
-        url = f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id_int}"
-        soup, error = fetch_page(url)
+        soup, data, error = fetch_match_detail(match_id_int)
         
         def fallback_response():
             return jsonify({
@@ -233,7 +249,6 @@ def create_app():
         if soup is None:
             return fallback_response()
 
-        data = extract_match_data(soup)
         if not data.get('title'):
             return fallback_response()
 
