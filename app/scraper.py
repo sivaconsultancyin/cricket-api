@@ -107,6 +107,28 @@ def _metadata_start_time(metadata):
     return str(value).strip() or None
 
 
+def extract_match_date(metadata=None):
+    """Return a source-backed ISO date; never infer a calendar date from a clock-only label."""
+    if not isinstance(metadata, dict):
+        return None
+    value = metadata.get("startDate") or metadata.get("startTime") or metadata.get("start_time")
+    if value is None:
+        return None
+    try:
+        numeric = int(value)
+        if numeric > 10_000_000_000:
+            return datetime.fromtimestamp(numeric / 1000, tz=timezone.utc).date().isoformat()
+        if numeric > 1_000_000_000:
+            return datetime.fromtimestamp(numeric, tz=timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass
+    raw = str(value).strip()
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        return None
+
+
 def _card_team_names(card):
     """Extract both team labels from the match card's dedicated team nodes."""
     names = []
@@ -268,6 +290,7 @@ def extract_live_matches(soup):
             "id": match_id,
             "teams": [clean_team_name(name) for name in teams[:2]],
             "match_format": extract_match_format(title, metadata),
+            "match_date": extract_match_date(metadata),
             "title": title,
             "status": status,
             "start_time": start_time
