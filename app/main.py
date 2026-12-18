@@ -1,5 +1,6 @@
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
 from flask import Flask, jsonify, request
 from flask_cors import CORS
@@ -82,6 +83,51 @@ def create_app():
         # one extra scorecard request per match: that N+1 pattern caused
         # Gunicorn workers and Render health checks to time out.
         matches = extract_live_matches(soup)
+
+        # Homepage cards sometimes omit team names and scheduled time. Enrich
+        # only incomplete live entries from their scorecard pages, concurrently
+        # and with a small cap so the old N+1 timeout problem cannot return.
+        incomplete = [
+            m for m in matches
+            if str(m.get('status', '')).strip().lower() == 'live'
+            and (len(m.get('teams') or []) < 2 or not m.get('start_time'))
+        ][:6]
+
+        def enrich_incomplete_match(match):
+            match_id = int(match['id'])
+            detail_url = f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
+            detail_soup, detail_error = fetch_page(detail_url)
+            if detail_soup is None:
+                logger.warning(
+                    "Metadata enrichment failed for match %s: %s",
+                    match_id, detail_error
+                )
+                return match_id, None
+            detail = extract_match_data(detail_soup)
+            return match_id, detail
+
+        if incomplete:
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                futures = [executor.submit(enrich_incomplete_match, m) for m in incomplete]
+                details_by_id = {}
+                for future in as_completed(futures):
+                    try:
+                        match_id, detail = future.result()
+                        if detail:
+                            details_by_id[match_id] = detail
+                    except Exception:
+                        logger.exception("Unexpected live match metadata enrichment error")
+
+            for match in matches:
+                detail = details_by_id.get(int(match['id']))
+                if not detail:
+                    continue
+                if len(match.get('teams') or []) < 2 and len(detail.get('teams') or []) >= 2:
+                    match['teams'] = detail['teams'][:2]
+                if not match.get('start_time') and detail.get('start_time'):
+                    match['start_time'] = detail['start_time']
+                if detail.get('title'):
+                    match['title'] = detail['title']
 
         clean_matches = []
         for m in matches:
