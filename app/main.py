@@ -191,7 +191,13 @@ def create_app():
             'match_id': match_id,
             'title': data['title'],
             'teams': data.get('teams', []),
-            'status': data['status'],
+            'status': data.get('status') or 'Unknown',
+            'scorecard_available': bool(data.get('scorecard_available')),
+            'scorecard_status': data.get('scorecard_status') or 'unavailable',
+            'scorecard_message': (
+                None if data.get('scorecard_available')
+                else 'Live scorecard data is not available from Cricbuzz yet.'
+            ),
             'start_time': data.get('start_time'),
             'current_score': data.get('current_score'),
             'run_rate': data.get('run_rate'),
