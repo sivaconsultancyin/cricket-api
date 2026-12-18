@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - fix/dynamic-live-matches-timeout
+      - fix/cricbuzz-abbreviated-match-dates
 
 jobs:
   pytest:
