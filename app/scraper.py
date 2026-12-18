@@ -262,22 +262,40 @@ def extract_start_time_from_match_page(soup):
 # Scorecard data extraction (unchanged)
 # ----------------------------------------------------------------------
 def extract_match_data(soup):
-    """Extract detailed match data from scorecard page."""
-    title_elem = soup.find('h1', class_='cb-nav-hdr')
-    title = title_elem.get_text(strip=True) if title_elem else None
-    
+    """Extract match details from scorecard, commentary, or match-facts pages."""
+    title_elem = soup.find('h1', class_='cb-nav-hdr') or soup.find('h1')
+    title = title_elem.get_text(" ", strip=True) if title_elem else None
+    if not title:
+        og_title = soup.find('meta', property='og:title') or soup.find(
+            'meta', attrs={'name': 'twitter:title'}
+        )
+        title = og_title.get('content', '').strip() if og_title else None
+    if not title and soup.title:
+        title = soup.title.get_text(" ", strip=True).split("|")[0].strip()
+
+    if title:
+        title = re.sub(r'\s+', ' ', title).strip()
+        title = re.sub(
+            r'\s*[-|]\s*(Live Cricket Score|Scorecard|Commentary).*$', '',
+            title, flags=re.I
+        ).strip()
+
     teams = []
-    if title and ' vs ' in title:
-        parts = title.split(' vs ')
-        teams = [clean_team_name(parts[0]), clean_team_name(parts[1].split(',')[0])]
-    
+    if title:
+        team_match = re.search(r'(.+?)\s+vs\s+(.+?)(?:,|$)', title, flags=re.I)
+        if team_match:
+            teams = [
+                clean_team_name(team_match.group(1)),
+                clean_team_name(team_match.group(2))
+            ]
+
     status = extract_status(soup)
     current_score = extract_current_score(soup)
     run_rate = extract_run_rate(soup)
     batting = extract_batting(soup)
     bowling = extract_bowling(soup)
     start_time = extract_start_time_from_match_page(soup)
-    
+
     return {
         'title': title,
         'teams': teams,
@@ -288,6 +306,7 @@ def extract_match_data(soup):
         'batting': batting,
         'bowling': bowling
     }
+
 
 def extract_status(soup):
     """Extract match status from scorecard."""
