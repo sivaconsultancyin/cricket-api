@@ -12,7 +12,8 @@ from .scraper import (
     fetch_page,
     extract_live_matches,
     extract_start_time_from_match_page,
-    extract_match_data
+    extract_match_data,
+    is_test_match
 )
 
 def fetch_match_detail(match_id):
@@ -151,6 +152,12 @@ def create_app():
 
         clean_matches = []
         for m in matches:
+            # Apply format filtering again after detail enrichment: Cricbuzz
+            # homepage cards can omit the format, while the scorecard title
+            # contains the definitive "Only unofficial Test" description.
+            if is_test_match(m.get('title', '')):
+                logger.info("Excluding Test/first-class match %s after enrichment: %s", m.get('id'), m.get('title'))
+                continue
             # Only return matches explicitly identified as currently in play.
             if str(m.get('status', '')).strip().lower() != 'live':
                 continue
