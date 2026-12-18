@@ -1,4 +1,4 @@
-from app.scraper import clean_team_name, extract_match_format, is_test_match
+from app.scraper import clean_team_name, extract_match_date, extract_match_format, is_test_match
 
 
 def test_team_name_aliases_preserve_valid_spellings():
@@ -20,3 +20,11 @@ def test_match_format_detection():
 def test_test_match_filter():
     assert is_test_match("India A Women vs England A Women, Only unofficial Test")
     assert not is_test_match("India Women vs England Women, 2nd ODI")
+
+
+
+def test_match_date_uses_source_epoch_or_iso_only():
+    assert extract_match_date({"startDate": "2026-12-19T04:00:00Z"}) == "2026-12-19"
+    assert extract_match_date({"startDate": "1797652800000"}) is not None
+    assert extract_match_date({"startDate": "9:30 AM LOCAL, 4:00 AM GMT"}) is None
+    assert extract_match_date({}) is None
