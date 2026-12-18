@@ -181,14 +181,14 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
             if parsed:
                 return parsed
 
-    page_text = re.sub(r"\\s+", " ", soup.get_text(" ", strip=True))
+    page_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
     month = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-    weekday = r"(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\\s+)?"
+    weekday = r"(?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+)?"
     patterns = (
-        rf"Date\\s*&\\s*Time\\s*:?\\s*{weekday}({month}\\s+\\d{{1,2}}(?:,?\\s+20\\d{{2}})?)",
-        rf"\\bDate\\s+{weekday}({month}\\s+\\d{{1,2}}(?:,?\\s+20\\d{{2}})?)\\b",
-        rf"Match starts at\\s+({month}\\s+\\d{{1,2}}(?:,?\\s+20\\d{{2}})?)\\b",
-        rf"Date\\s*&?\\s*Time\\s*:?\\s*(\\d{{1,2}}\\s+{month}\\s+20\\d{{2}})",
+        rf"Date\s*&\s*Time\s*:?\s*{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)",
+        rf"\bDate\s+{weekday}({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
+        rf"Match starts at\s+({month}\s+\d{{1,2}}(?:,?\s+20\d{{2}})?)\b",
+        rf"Date\s*&?\s*Time\s*:?\s*(\d{{1,2}}\s+{month}\s+20\d{{2}})",
     )
     date_text = None
     for pattern in patterns:
@@ -200,11 +200,11 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
         return None
 
     # Never invent a year: use only one explicitly present in source text/title.
-    year_match = re.search(r"\\b(20\\d{2})\\b", date_text) or re.search(r"\\b(20\\d{2})\\b", title or "")
+    year_match = re.search(r"\b(20\d{{2}})\b", date_text) or re.search(r"\b(20\d{{2}})\b", title or "")
     if not year_match:
         return None
-    normalized = re.sub(r",\\s*", " ", date_text)
-    if not re.search(r"20\\d{2}", normalized):
+    normalized = re.sub(r",\s*", " ", date_text)
+    if not re.search(r"20\d{{2}}", normalized):
         normalized = f"{normalized} {year_match.group(1)}"
     for fmt in ("%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y"):
         try:
