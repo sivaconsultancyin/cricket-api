@@ -1,0 +1,39 @@
+from bs4 import BeautifulSoup
+
+from app.scraper import clean_team_name, extract_match_data, is_test_match
+
+
+def test_filters_unofficial_test_from_title():
+    assert is_test_match(
+        "India A Women vs England A Women, Only unofficial Test, England A Women tour"
+    )
+
+
+def test_filters_test_from_structured_metadata():
+    assert is_test_match(
+        "India A Women vs England A Women",
+        {"matchDesc": "Only unofficial Test", "matchFormat": "TEST"},
+    )
+
+
+def test_keeps_limited_overs_formats():
+    assert not is_test_match(
+        "India Women vs England Women, 2nd ODI",
+        {"matchFormat": "ODI"},
+    )
+    assert not is_test_match(
+        "India vs Australia, 1st T20I",
+        {"matchFormat": "T20"},
+    )
+
+
+def test_preserves_women_in_team_names():
+    assert clean_team_name("India A Women") == "India A Women"
+    assert clean_team_name("England A Women") == "England A Women"
+
+
+def test_marks_empty_scorecard_unavailable():
+    soup = BeautifulSoup("<html><head><title>India vs Australia</title></head><body></body></html>", "lxml")
+    data = extract_match_data(soup)
+    assert data["scorecard_available"] is False
+    assert data["scorecard_status"] == "unavailable"
