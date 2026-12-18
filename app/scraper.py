@@ -125,8 +125,24 @@ def _card_team_names(card):
     return names
 
 
+def is_test_match(title, metadata=None):
+    """Return True for Test/first-class formats that this API must not publish."""
+    parts = [title or ""]
+    if isinstance(metadata, dict):
+        for key in ("matchFormat", "format", "matchType", "matchDesc", "seriesName", "matchDescription"):
+            value = metadata.get(key)
+            if isinstance(value, (str, int)):
+                parts.append(str(value))
+    text = " ".join(parts)
+    return bool(re.search(
+        r"\b(?:only\s+)?(?:unofficial\s+)?test\b|\bfirst[- ]class\b|\bfour[- ]day\b",
+        text,
+        flags=re.I
+    ))
+
+
 def extract_live_matches(soup):
-    """Extract only live match cards and enrich them from embedded metadata."""
+    """Extract only live non-Test match cards and enrich them from embedded metadata."""
     matches = []
     all_links = soup.find_all("a", href=True)
     logger.debug("Found %s total links on the page", len(all_links))
@@ -176,6 +192,23 @@ def extract_live_matches(soup):
             card = card.parent
 
         metadata = _homepage_match_metadata(soup, match_id)
+        # Some homepage anchors contain only team names. Inspect nearby card
+        # text as well as structured metadata to identify unofficial Tests.
+        format_context = [title]
+        format_card = anchor
+        for _ in range(5):
+            if format_card is None:
+                break
+            context_text = format_card.get_text(" ", strip=True)
+            if context_text and len(context_text) <= 700:
+                format_context.append(context_text)
+            format_card = format_card.parent
+        # The homepage anchor may omit the format; inspect structured metadata
+        # and nearby card text before exposing the fixture to clients.
+        if is_test_match(" ".join(format_context), metadata):
+            logger.debug("Skipping Test/first-class match %s: %s", match_id, title)
+            continue
+
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
         team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
         teams = [name for name in (team1, team2) if name]
@@ -231,8 +264,6 @@ def clean_team_name(name):
     name = re.sub(r'\s+', ' ', name).strip()
     # Remove duplicate words (e.g., "IndiaIndia" -> "India")
     name = re.sub(r'([A-Za-z]+)\1', r'\1', name)
-    # Remove common suffixes
-    name = re.sub(r'\s+Women$', '', name)
     return name
 
 # ----------------------------------------------------------------------
@@ -295,11 +326,14 @@ def extract_match_data(soup):
     batting = extract_batting(soup)
     bowling = extract_bowling(soup)
     start_time = extract_start_time_from_match_page(soup)
+    scorecard_available = bool(current_score or batting or bowling)
 
     return {
         'title': title,
         'teams': teams,
         'status': status,
+        'scorecard_available': scorecard_available,
+        'scorecard_status': 'available' if scorecard_available else 'unavailable',
         'start_time': start_time,
         'current_score': current_score,
         'run_rate': run_rate,
@@ -322,7 +356,7 @@ def extract_status(soup):
     if preview_div:
         return preview_div.get_text(strip=True)
     
-    return "Match Stats will Update Soon..."
+    return "Unknown"
 
 def extract_current_score(soup):
     """Extract current score from innings header."""
