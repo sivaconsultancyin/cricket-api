@@ -192,9 +192,20 @@ def extract_live_matches(soup):
             card = card.parent
 
         metadata = _homepage_match_metadata(soup, match_id)
+        # Some homepage anchors contain only team names. Inspect nearby card
+        # text as well as structured metadata to identify unofficial Tests.
+        format_context = [title]
+        format_card = anchor
+        for _ in range(5):
+            if format_card is None:
+                break
+            context_text = format_card.get_text(" ", strip=True)
+            if context_text and len(context_text) <= 700:
+                format_context.append(context_text)
+            format_card = format_card.parent
         # The homepage anchor may omit the format; inspect structured metadata
-        # before exposing the fixture to clients.
-        if is_test_match(title, metadata):
+        # and nearby card text before exposing the fixture to clients.
+        if is_test_match(" ".join(format_context), metadata):
             logger.debug("Skipping Test/first-class match %s: %s", match_id, title)
             continue
 
@@ -345,7 +356,7 @@ def extract_status(soup):
     if preview_div:
         return preview_div.get_text(strip=True)
     
-    return "Match Stats will Update Soon..."
+    return "Unknown"
 
 def extract_current_score(soup):
     """Extract current score from innings header."""
