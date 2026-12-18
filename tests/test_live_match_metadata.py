@@ -1,0 +1,48 @@
+import json
+import unittest
+from bs4 import BeautifulSoup
+
+from app.scraper import extract_live_matches
+
+
+class LiveMatchMetadataTests(unittest.TestCase):
+    def test_uses_embedded_team_names_and_start_time(self):
+        payload = {
+            "matchInfo": {
+                "matchId": 12345,
+                "team1": {"teamName": "India A Women"},
+                "team2": {"teamName": "England A Women"},
+                "startDate": "1797654600000",
+                "state": "In Progress",
+            }
+        }
+        html = f"""
+        <script type="application/json">{json.dumps(payload)}</script>
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/12345/test-match">India A Women England A Women</a>
+          <span class="hmscg-tm-nm">India A Women</span>
+          <span class="hmscg-tm-nm">England A Women</span>
+          <span class="cb-text-live">Live</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Live")
+        self.assertEqual(matches[0]["teams"], ["India A Women", "England A Women"])
+        self.assertTrue(matches[0]["start_time"].startswith("2026-12-"))
+
+    def test_completed_status_overrides_live_badge(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/54321/test-match">Team A Team B</a>
+          <span class="cb-text-live">Live</span>
+          <span>Team A won by 20 runs</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Completed")
+
+
+if __name__ == "__main__":
+    unittest.main()
