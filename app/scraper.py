@@ -287,8 +287,9 @@ def fetch_cricbuzz_match_json(match_id):
     if live is None:
         return None, live_error
     # The compact live feed normally contains the score and current players.
-    # Fetch the heavier full scorecard only when those fields are missing (e.g.
-    # an innings break), keeping upstream requests and Render bandwidth low.
+    # Fetch the heavier scorecard only when the compact feed has no usable
+    # innings total. Missing batter/bowler rows are common during transitions;
+    # fetching the full scorecard for those gaps on every poll amplifies load.
     mini = live.get("miniscore") or live.get("miniScore") or {}
     has_score = _score_from_miniscore(mini) is not None
     has_batters = bool(_player_rows([
@@ -300,7 +301,7 @@ def fetch_cricbuzz_match_json(match_id):
     ], "bowling"))
     scorecard = None
     scorecard_error = None
-    if not (has_score and has_batters and has_bowler):
+    if not has_score:
         scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
     data = parse_cricbuzz_json(match_id, live, scorecard)
     if data and data.get("title"):
