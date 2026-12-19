@@ -223,7 +223,10 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             cards = [cards]
         # Prefer the latest innings with a valid score; preserve earlier innings
         # totals during innings breaks if the live miniscore is temporarily empty.
-        for card in cards if isinstance(cards, list) else []:
+        # Cricbuzz lists innings chronologically; the last entry is the
+        # most recent innings and therefore the best live-score candidate.
+        ordered_cards = list(reversed(cards)) if isinstance(cards, list) else []
+        for card in ordered_cards:
             if not isinstance(card, dict):
                 continue
             details = card.get("scoreDetails") or {}
@@ -295,44 +298,24 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
 
 
 def fetch_cricbuzz_match_json(match_id):
-    """Fetch live miniscore first, then full innings scorecard as fallback/context."""
-    base = f"{Config.CRICBUZZ_URL}/api/mcenter"
-    live, live_error = fetch_json(f"{base}/comm/{match_id}")
-    # A 204/empty commentary response must not prevent us from trying the
-    # independent innings scorecard endpoint. This is especially important
-    # during innings breaks and when Cricbuzz temporarily suppresses comm.
-    if live is None:
-        scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
-        if scorecard is not None:
-            data = parse_cricbuzz_json(match_id, scorecard, scorecard)
-            if data and data.get("title"):
-                logger.info(
-                    "Match %s recovered through scorecard JSON after live feed error %s",
-                    match_id, live_error
-                )
-                return data, None
-        logger.info(
-            "Match %s unavailable from both live JSON (%s) and scorecard JSON (%s)",
-            match_id, live_error, scorecard_error
-        )
-        return None, scorecard_error or live_error
+    """Fetch live score data from the innings scorecard endpoint only.
 
-    # The compact live feed normally contains the score and current players.
-    # Fetch the heavier scorecard only when the compact feed has no usable
-    # innings total. Missing batter/bowler rows are common during transitions;
-    # fetching the full scorecard for those gaps on every poll amplifies load.
-    mini = live.get("miniscore") or live.get("miniScore") or {}
-    has_score = _score_from_miniscore(mini) is not None
-    scorecard = None
-    scorecard_error = None
-    if not has_score:
-        scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
-    data = parse_cricbuzz_json(match_id, live, scorecard)
+    Commentary is deliberately not requested: it is not required by the app's
+    live-score UI and Cricbuzz frequently returns HTTP 204 for that endpoint.
+    """
+    url = f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
+    scorecard, error = fetch_json(url)
+    if scorecard is None:
+        logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
+        return None, error or "scorecard_unavailable"
+
+    data = parse_cricbuzz_json(match_id, scorecard, scorecard)
     if data and data.get("title"):
-        if scorecard_error:
-            logger.info("Match %s JSON scorecard unavailable: %s", match_id, scorecard_error)
+        logger.info("Match %s live score parsed from scorecard JSON", match_id)
         return data, None
-    return None, "invalid_json"
+
+    logger.info("Match %s scorecard JSON did not contain usable match data", match_id)
+    return None, "scorecard_unavailable"
 
 # ----------------------------------------------------------------------
 # Live matches extraction with title cleaning

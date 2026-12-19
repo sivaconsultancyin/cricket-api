@@ -39,45 +39,22 @@ class ProviderResilienceTests(unittest.TestCase):
         "title": "A vs B", "current_score": {"runs": 120, "wickets": 3, "overs": 15.2}
     })
     @patch.object(scraper, "fetch_json")
-    def test_empty_live_feed_falls_back_to_scorecard_json(self, mock_fetch, mock_parse):
+    def test_live_score_uses_scorecard_endpoint_without_commentary(self, mock_fetch, mock_parse):
         scorecard_payload = {
             "matchHeader": {"matchDescription": "A vs B"},
             "scoreCard": [{"scoreDetails": {"runs": 120, "wickets": 3, "overs": 15.2}}],
         }
-        mock_fetch.side_effect = [
-            (None, "invalid_json"),
-            (scorecard_payload, None),
-        ]
+        mock_fetch.return_value = (scorecard_payload, None)
 
         data, error = scraper.fetch_cricbuzz_match_json(179221)
 
         self.assertIsNone(error)
         self.assertEqual(data["current_score"]["runs"], 120)
-        self.assertEqual(mock_fetch.call_count, 2)
-        self.assertIn("/comm/179221", mock_fetch.call_args_list[0].args[0])
-        self.assertIn("/scorecard/179221", mock_fetch.call_args_list[1].args[0])
+        mock_fetch.assert_called_once()
+        requested_url = mock_fetch.call_args.args[0]
+        self.assertIn("/scorecard/179221", requested_url)
+        self.assertNotIn("/comm/", requested_url)
         mock_parse.assert_called_once_with(179221, scorecard_payload, scorecard_payload)
-
-    @patch.object(scraper, "parse_cricbuzz_json", return_value={"title": "A vs B"})
-    @patch.object(scraper, "fetch_json")
-    def test_live_total_does_not_trigger_heavy_scorecard_request(self, mock_fetch, _parse):
-        mock_fetch.return_value = ({
-            "miniscore": {
-                "batTeam": {
-                    "teamScore": 100,
-                    "teamWkts": 2,
-                    "teamOvers": "12.3",
-                }
-            }
-        }, None)
-
-        data, error = scraper.fetch_cricbuzz_match_json(12345)
-
-        self.assertIsNone(error)
-        self.assertEqual(data["title"], "A vs B")
-        self.assertEqual(mock_fetch.call_count, 1)
-        self.assertIn("/comm/12345", mock_fetch.call_args.args[0])
-
     @patch.object(scraper.time, "sleep")
     @patch.object(scraper.requests, "get")
     def test_fetch_json_retries_empty_response_then_recovers(self, mock_get, _sleep):
