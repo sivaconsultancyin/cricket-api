@@ -34,20 +34,24 @@ def fetch_match_detail(match_id):
         f"/cricket-match-facts/{match_id}",
     )
     last_error = json_error or "http_404"
+    title_fallback = None
     for path in paths:
         soup, error = fetch_page(f"{Config.CRICBUZZ_URL}{path}")
         if soup is None:
             last_error = error or last_error
             if error in ("timeout", "connection_error"):
-                return None, None, error
+                continue
             continue
         data = extract_match_data(soup)
-        # A title alone is not evidence of a scorecard. Keep trying page variants
-        # until actual score/status metadata is found; last title remains fallback.
+        # Do not stop on a title-only page: later URL variants may contain the
+        # scorecard. Keep the first safe title as a graceful unavailable fallback.
+        if data.get("title") and title_fallback is None:
+            title_fallback = (soup, data)
         if data.get("scorecard_available") or data.get("status") not in (None, "Unknown"):
             return soup, data, None
-        if not last_error or last_error == "http_404":
-            last_error = "scorecard_unavailable"
+        last_error = "scorecard_unavailable"
+    if title_fallback:
+        return title_fallback[0], title_fallback[1], None
     return None, None, last_error
 
 
