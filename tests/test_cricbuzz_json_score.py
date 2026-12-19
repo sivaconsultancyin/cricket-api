@@ -62,6 +62,46 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
         self.assertEqual(data["batting"][0]["name"], "Batter")
         self.assertEqual(data["bowling"][0]["wickets"], 3)
 
+
+    def test_miniscore_metadata_aliases_resolve_team_overs_and_start_time(self):
+        live = {
+            "matchHeader": {
+                "team1": {"id": 1, "name": "Andhra"},
+                "team2": {"id": 2, "name": "Bihar"},
+                "matchStartTimestamp": "1797667200000",
+            },
+            "miniscore": {
+                "batTeam": {"teamId": 2, "teamScore": 48, "teamWkts": 2, "teamOvers": 8.0},
+                "currentRunRate": 5.33,
+                "status": "Bihar need 328 runs",
+            },
+        }
+        data = parse_cricbuzz_json(165751, live)
+        self.assertEqual(data["current_score"], {
+            "team": "Bihar", "runs": 48, "wickets": 2, "overs": 8.0
+        })
+        self.assertEqual(data["start_time"], "2026-12-19T08:00:00+00:00")
+
+    def test_scorecard_fills_only_missing_overs_for_same_team(self):
+        live = {
+            "matchHeader": {
+                "team1": {"name": "Andhra"},
+                "team2": {"name": "Bihar"},
+            },
+            "miniscore": {
+                "batTeam": {"teamName": "Bihar", "teamScore": 48, "teamWkts": 2},
+                "status": "Bihar need 328 runs",
+            },
+        }
+        scorecard = {"scoreCard": [{
+            "scoreDetails": {"runs": 48, "wickets": 2, "overs": 8.0},
+            "batTeamDetails": {"batTeamName": "Bihar"},
+        }]}
+        data = parse_cricbuzz_json(165751, live, scorecard)
+        self.assertEqual(data["current_score"], {
+            "team": "Bihar", "runs": 48, "wickets": 2, "overs": 8.0
+        })
+
     def test_run_rate_alone_never_creates_fake_score(self):
         live = {
             "matchHeader": {"team1": {"name": "A"}, "team2": {"name": "B"}},
