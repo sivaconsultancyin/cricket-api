@@ -2,7 +2,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, has_request_context
 from flask_cors import CORS
 from markupsafe import escape
 
@@ -50,7 +50,9 @@ def cache_ttl(seconds=Config.CACHE_TTL):
         cache = {}
         @wraps(func)
         def wrapper(*args, **kwargs):
-            key = str(args) + str(kwargs)
+            # Include the URL/query string so paginated requests never share a cached response.
+            request_key = (request.path, tuple(sorted(request.args.items()))) if has_request_context() else None
+            key = (str(args), str(kwargs), request_key)
             if key in cache:
                 result, timestamp = cache[key]
                 if time.time() - timestamp < seconds:
@@ -222,7 +224,9 @@ def create_app():
         start_index = (page - 1) * per_page
         page_matches = scheduled[start_index:start_index + per_page]
 
-        # Enrich only incomplete fixtures on this page, with a strict request cap.
+        # Enrich every incomplete fixture on this page. The worker pool bounds concurrent
+        # Cricbuzz requests; slicing this list silently returned empty metadata for fixtures
+        # after the first six on larger pages.
         def enrich(match):
             match_id = int(match['id'])
             detail_soup, detail, detail_error = fetch_match_detail(match_id)
@@ -247,7 +251,7 @@ def create_app():
         incomplete = [
             match for match in page_matches
             if len(match.get('teams') or []) < 2 or not match.get('start_time') or not match.get('match_date')
-        ][:6]
+        ]
         details_by_id = {}
         if incomplete:
             with ThreadPoolExecutor(max_workers=3) as executor:
