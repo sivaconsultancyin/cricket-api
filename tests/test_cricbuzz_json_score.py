@@ -1,0 +1,90 @@
+import unittest
+
+from app.scraper import parse_cricbuzz_json
+
+
+class CricbuzzJsonScoreTests(unittest.TestCase):
+    def test_live_miniscore_extracts_multiword_team_and_players(self):
+        live = {
+            "matchHeader": {
+                "matchDescription": "Himachal Pradesh vs Chhattisgarh, Group C",
+                "team1": {"name": "Himachal Pradesh"},
+                "team2": {"name": "Chhattisgarh"},
+                "startDate": "1797667200000",
+            },
+            "miniscore": {
+                "batTeam": {"teamName": "Chhattisgarh", "teamScore": 309, "teamWkts": 7, "teamOvers": 50.0},
+                "currentRunRate": 6.18,
+                "status": "Innings Break",
+                "batsmanStriker": {"name": "Player One", "runs": 45, "balls": 38, "fours": 4, "sixes": 2, "strikeRate": 118.42},
+                "batsmanNonStriker": {"name": "Player Two", "runs": 22, "balls": 30, "fours": 1, "sixes": 0, "strikeRate": 73.33},
+                "bowlerStriker": {"name": "Bowler One", "overs": 10, "maidens": 1, "runs": 52, "wickets": 2, "economy": 5.2},
+            },
+        }
+        data = parse_cricbuzz_json(165821, live)
+        self.assertEqual(data["teams"], ["Himachal Pradesh", "Chhattisgarh"])
+        self.assertEqual(data["status"], "Innings Break")
+        self.assertEqual(data["current_score"], {
+            "team": "Chhattisgarh", "runs": 309, "wickets": 7, "overs": 50.0
+        })
+        self.assertEqual(len(data["batting"]), 2)
+        self.assertEqual(data["bowling"][0]["name"], "Bowler One")
+        self.assertEqual(data["run_rate"], 6.18)
+
+    def test_scorecard_preserves_last_innings_during_break(self):
+        live = {
+            "matchHeader": {
+                "team1": {"name": "Andhra"},
+                "team2": {"name": "Bihar"},
+            },
+            "miniscore": {"status": "Innings Break"},
+        }
+        scorecard = {
+            "scoreCard": [{
+                "scoreDetails": {"runs": 276, "wickets": 8, "overs": 50.0, "runRate": 5.52},
+                "batTeamDetails": {
+                    "batTeamName": "Andhra",
+                    "batsmenData": {
+                        "1": {"batName": "Batter", "runs": 72, "balls": 80, "fours": 6, "sixes": 1, "strikeRate": 90.0}
+                    },
+                },
+                "bowlTeamDetails": {
+                    "bowlersData": {
+                        "1": {"bowlName": "Bowler", "overs": 10, "maidens": 0, "runs": 45, "wickets": 3, "economy": 4.5}
+                    }
+                },
+            }]
+        }
+        data = parse_cricbuzz_json(165751, live, scorecard)
+        self.assertEqual(data["status"], "Innings Break")
+        self.assertEqual(data["current_score"]["team"], "Andhra")
+        self.assertEqual(data["current_score"]["runs"], 276)
+        self.assertEqual(data["batting"][0]["name"], "Batter")
+        self.assertEqual(data["bowling"][0]["wickets"], 3)
+
+    def test_run_rate_alone_never_creates_fake_score(self):
+        live = {
+            "matchHeader": {"team1": {"name": "A"}, "team2": {"name": "B"}},
+            "miniscore": {"currentRunRate": 6.18, "status": "Live"},
+        }
+        data = parse_cricbuzz_json(1, live)
+        self.assertIsNone(data["current_score"])
+        self.assertEqual(data["run_rate"], 6.18)
+        self.assertFalse(data["scorecard_available"])
+
+
+    def test_live_miniscore_is_not_overwritten_by_stale_scorecard(self):
+        live = {
+            "matchHeader": {"team1": {"name": "A"}, "team2": {"name": "B"}},
+            "miniscore": {"batTeam": {"teamName": "B", "teamScore": 101, "teamWkts": 2, "teamOvers": 12.3}},
+        }
+        scorecard = {"scoreCard": [{
+            "scoreDetails": {"runs": 99, "wickets": 2, "overs": 12.0},
+            "batTeamDetails": {"batTeamName": "B"},
+        }]}
+        data = parse_cricbuzz_json(2, live, scorecard)
+        self.assertEqual(data["current_score"]["runs"], 101)
+
+
+if __name__ == "__main__":
+    unittest.main()

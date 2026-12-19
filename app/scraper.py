@@ -37,6 +37,229 @@ def fetch_page(url):
         logger.error(f"Unexpected error fetching {url}: {e}")
         return None, "unknown"
 
+
+# ----------------------------------------------------------------------
+# Cricbuzz match-centre JSON extraction (primary live-score source)
+# ----------------------------------------------------------------------
+def fetch_json(url):
+    """Fetch a public Cricbuzz JSON response with bounded timeout and headers."""
+    headers = {
+        "User-Agent": get_random_agent(),
+        "Accept": "application/json,text/plain,*/*",
+        "Referer": "https://www.cricbuzz.com/",
+    }
+    try:
+        response = requests.get(url, headers=headers, timeout=Config.REQUEST_TIMEOUT)
+        response.raise_for_status()
+        return response.json(), None
+    except requests.exceptions.Timeout:
+        return None, "timeout"
+    except requests.exceptions.ConnectionError:
+        return None, "connection_error"
+    except requests.exceptions.HTTPError as exc:
+        return None, f"http_{exc.response.status_code}"
+    except (ValueError, requests.exceptions.RequestException) as exc:
+        logger.warning("Cricbuzz JSON fetch failed for %s: %s", url, exc)
+        return None, "invalid_json"
+
+
+def _as_number(value, cast=float):
+    try:
+        if value is None or value == "":
+            return None
+        return cast(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _first(mapping, *keys):
+    if not isinstance(mapping, dict):
+        return None
+    for key in keys:
+        value = mapping.get(key)
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _score_from_miniscore(miniscore):
+    if not isinstance(miniscore, dict):
+        return None
+    bat = miniscore.get("batTeam") or miniscore.get("battingTeam") or {}
+    runs = _as_number(_first(bat, "teamScore", "runs", "score"), int)
+    wickets = _as_number(_first(bat, "teamWkts", "wickets", "wkts"), int)
+    overs = _as_number(_first(bat, "teamOvers", "overs", "over"), float)
+    team = _first(bat, "teamName", "name", "team") or _first(miniscore, "batTeamName", "battingTeamName")
+    if runs is None or wickets is None:
+        return None
+    return {"team": clean_team_name(team) if team else None,
+            "runs": runs, "wickets": wickets, "overs": overs}
+
+
+def _player_rows(raw, kind):
+    if isinstance(raw, dict):
+        rows = list(raw.values())
+    elif isinstance(raw, list):
+        rows = raw
+    else:
+        return []
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = _first(row, "batName", "bowlName", "name", "fullName", "playerName")
+        if not name:
+            continue
+        if kind == "batting":
+            item = {
+                "name": str(name),
+                "runs": _as_number(_first(row, "runs", "r"), int),
+                "balls": _as_number(_first(row, "balls", "b"), int),
+                "fours": _as_number(_first(row, "fours", "4s"), int),
+                "sixes": _as_number(_first(row, "sixes", "6s"), int),
+                "sr": _as_number(_first(row, "strikeRate", "sr"), float),
+            }
+        else:
+            item = {
+                "name": str(name),
+                "overs": _as_number(_first(row, "overs", "o"), float),
+                "maidens": _as_number(_first(row, "maidens", "m"), int),
+                "runs": _as_number(_first(row, "runs", "r"), int),
+                "wickets": _as_number(_first(row, "wickets", "wkts", "w"), int),
+                "econ": _as_number(_first(row, "economy", "econ"), float),
+            }
+        result.append({key: value for key, value in item.items() if value is not None})
+    return result
+
+
+def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
+    """Normalize Cricbuzz match-centre JSON without inventing missing values."""
+    if not isinstance(live_payload, dict):
+        return None
+    header = live_payload.get("matchHeader") or live_payload.get("matchInfo") or {}
+    mini = live_payload.get("miniscore") or live_payload.get("miniScore") or {}
+    commentary = live_payload.get("matchCommentary") or {}
+    title = _first(header, "matchDescription", "matchDesc", "title")
+    team1 = header.get("team1") if isinstance(header.get("team1"), dict) else {}
+    team2 = header.get("team2") if isinstance(header.get("team2"), dict) else {}
+    teams = [
+        clean_team_name(name) for name in (
+            _first(team1, "name", "teamName", "teamSName"),
+            _first(team2, "name", "teamName", "teamSName"),
+        ) if name
+    ]
+    if not title and len(teams) == 2:
+        title = f"{teams[0]} vs {teams[1]}"
+    if not title:
+        title = _first(header, "seriesName", "matchName")
+    if title and len(teams) < 2:
+        found = re.search(r"(.+?)\s+vs\s+(.+?)(?:,|$)", str(title), flags=re.I)
+        if found:
+            teams = [clean_team_name(found.group(1)), clean_team_name(found.group(2))]
+
+    status = (
+        _first(mini, "status", "matchStatus") or
+        _first(header, "status", "state", "statusText") or
+        _first(commentary, "status") or "Unknown"
+    )
+    current_score = _score_from_miniscore(mini)
+    run_rate = _as_number(_first(mini, "currentRunRate", "runRate", "rr"), float)
+    batting = []
+    bowling = []
+
+    if isinstance(scorecard_payload, dict):
+        cards = scorecard_payload.get("scoreCard") or scorecard_payload.get("scorecard") or []
+        if isinstance(cards, dict):
+            cards = [cards]
+        # Prefer the latest innings with a valid score; preserve earlier innings
+        # totals during innings breaks if the live miniscore is temporarily empty.
+        for card in cards if isinstance(cards, list) else []:
+            if not isinstance(card, dict):
+                continue
+            details = card.get("scoreDetails") or {}
+            bat_team = card.get("batTeamDetails") or {}
+            bowl_team = card.get("bowlTeamDetails") or {}
+            score = {
+                "team": _first(bat_team, "batTeamName", "teamName") or _first(details, "batTeamName", "teamName"),
+                "runs": _as_number(_first(details, "runs", "score"), int),
+                "wickets": _as_number(_first(details, "wickets", "wkts"), int),
+                "overs": _as_number(_first(details, "overs", "over"), float),
+            }
+            if score["runs"] is not None and score["wickets"] is not None and current_score is None:
+                current_score = score
+                rr = _as_number(_first(details, "runRate", "rr"), float)
+                if rr is not None:
+                    run_rate = rr
+            if not batting:
+                batting = _player_rows(bat_team.get("batsmenData") or bat_team.get("batsmen"), "batting")
+            if not bowling:
+                bowling = _player_rows(bowl_team.get("bowlersData") or bowl_team.get("bowlers"), "bowling")
+
+    # The compact live payload has current batters/bowler even when full
+    # scorecard has not populated yet.
+    if not batting:
+        batting = _player_rows([
+            mini.get("batsmanStriker") or {},
+            mini.get("batsmanNonStriker") or {},
+        ], "batting")
+    if not bowling:
+        bowling = _player_rows([
+            mini.get("bowlerStriker") or mini.get("bowler") or {},
+        ], "bowling")
+
+    scorecard_available = bool(current_score or batting or bowling)
+    start_time = _first(header, "startDate", "startTime", "start_time")
+    if start_time is not None:
+        numeric = _as_number(start_time, int)
+        if numeric and numeric > 10_000_000_000:
+            start_time = datetime.fromtimestamp(numeric / 1000, tz=timezone.utc).isoformat()
+        elif numeric and numeric > 1_000_000_000:
+            start_time = datetime.fromtimestamp(numeric, tz=timezone.utc).isoformat()
+        else:
+            start_time = str(start_time)
+    return {
+        "title": str(title) if title else None,
+        "teams": teams[:2],
+        "status": str(status),
+        "scorecard_available": scorecard_available,
+        "scorecard_status": "available" if scorecard_available else "unavailable",
+        "start_time": start_time,
+        "current_score": current_score,
+        "run_rate": run_rate,
+        "batting": batting,
+        "bowling": bowling,
+    }
+
+
+def fetch_cricbuzz_match_json(match_id):
+    """Fetch live miniscore first, then full innings scorecard as fallback/context."""
+    base = f"{Config.CRICBUZZ_URL}/api/mcenter"
+    live, live_error = fetch_json(f"{base}/comm/{match_id}")
+    if live is None:
+        return None, live_error
+    # The compact live feed normally contains the score and current players.
+    # Fetch the heavier full scorecard only when those fields are missing (e.g.
+    # an innings break), keeping upstream requests and Render bandwidth low.
+    mini = live.get("miniscore") or live.get("miniScore") or {}
+    has_score = _score_from_miniscore(mini) is not None
+    has_batters = bool(_player_rows([
+        mini.get("batsmanStriker") or {},
+        mini.get("batsmanNonStriker") or {},
+    ], "batting"))
+    has_bowler = bool(_player_rows([
+        mini.get("bowlerStriker") or mini.get("bowler") or {},
+    ], "bowling"))
+    scorecard = None
+    scorecard_error = None
+    if not (has_score and has_batters and has_bowler):
+        scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
+    data = parse_cricbuzz_json(match_id, live, scorecard)
+    if data and data.get("title"):
+        if scorecard_error:
+            logger.info("Match %s JSON scorecard unavailable: %s", match_id, scorecard_error)
+        return data, None
+    return None, "invalid_json"
+
 # ----------------------------------------------------------------------
 # Live matches extraction with title cleaning
 # ----------------------------------------------------------------------

@@ -10,6 +10,7 @@ from .config import Config
 from .utils import setup_logging, success_response, error_response, json_error_response
 from .scraper import (
     fetch_page,
+    fetch_cricbuzz_match_json,
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
@@ -18,24 +19,39 @@ from .scraper import (
 )
 
 def fetch_match_detail(match_id):
-    """Try Cricbuzz's supported match-page URL variants and accept only a real match page."""
+    """Prefer Cricbuzz match-centre JSON; fall back to HTML only when needed."""
+    json_data, json_error = fetch_cricbuzz_match_json(match_id)
+    if json_data and json_data.get("title"):
+        # Preserve the existing route contract while the normalized data comes
+        # from JSON. A tiny soup object is sufficient for callers that check None.
+        from bs4 import BeautifulSoup
+        return BeautifulSoup("<html></html>", "lxml"), json_data, None
+
     paths = (
         f"/live-cricket-scorecard/{match_id}",
         f"/live-cricket-scores/{match_id}",
         f"/live-cricket-full-commentary/{match_id}",
         f"/cricket-match-facts/{match_id}",
     )
-    last_error = "http_404"
+    last_error = json_error or "http_404"
+    title_fallback = None
     for path in paths:
         soup, error = fetch_page(f"{Config.CRICBUZZ_URL}{path}")
         if soup is None:
             last_error = error or last_error
             if error in ("timeout", "connection_error"):
-                return None, None, error
+                continue
             continue
         data = extract_match_data(soup)
-        if data.get("title"):
+        # Do not stop on a title-only page: later URL variants may contain the
+        # scorecard. Keep the first safe title as a graceful unavailable fallback.
+        if data.get("title") and title_fallback is None:
+            title_fallback = (soup, data)
+        if data.get("scorecard_available") or data.get("status") not in (None, "Unknown"):
             return soup, data, None
+        last_error = "scorecard_unavailable"
+    if title_fallback:
+        return title_fallback[0], title_fallback[1], None
     return None, None, last_error
 
 
