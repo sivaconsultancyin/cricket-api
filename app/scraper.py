@@ -221,7 +221,7 @@ def is_softball_match(title, metadata=None):
             value = metadata.get(key)
             if isinstance(value, str):
                 parts.append(value)
-    return bool(re.search(r"\\bsoftball\\b", " ".join(parts), flags=re.I))
+    return bool(re.search(r"\bsoftball\b", " ".join(parts), flags=re.I))
 
 
 def extract_match_format(title, metadata=None):
