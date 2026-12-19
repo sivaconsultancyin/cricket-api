@@ -455,36 +455,67 @@ def extract_match_data(soup):
 
 
 def extract_status(soup):
-    """Extract match status from scorecard."""
+    """Extract match status, including the innings interval state."""
     complete_div = soup.find('div', class_='cb-text-complete')
     if complete_div:
-        return complete_div.get_text(strip=True)
-    
+        return complete_div.get_text(" ", strip=True)
+
+    page_text = re.sub(r'\s+', ' ', soup.get_text(" ", strip=True))
+    innings_break = soup.find(
+        string=re.compile(r'innings?\s+break|break\s+between\s+innings', re.I)
+    )
+    if innings_break:
+        return re.sub(r'\s+', ' ', str(innings_break)).strip()
+    if re.search(r'\binnings?\s+break\b|\bbreak\s+between\s+innings\b', page_text, re.I):
+        return "Innings Break"
+
     live_div = soup.find('div', class_='cb-text-live')
     if live_div:
-        return live_div.get_text(strip=True)
-    
+        return live_div.get_text(" ", strip=True)
+
     preview_div = soup.find('div', class_='cb-text-preview')
     if preview_div:
-        return preview_div.get_text(strip=True)
-    
+        return preview_div.get_text(" ", strip=True)
+
     return "Unknown"
 
+
 def extract_current_score(soup):
-    """Extract current score from innings header."""
-    header = soup.find('div', class_='cb-scrd-hdr-rw')
-    if not header:
-        return None
-    
-    score_text = header.get_text(strip=True)
-    match = re.search(r'([A-Z]+)\s+(\d+)-(\d+)\s*\((\d+\.?\d*)\)', score_text)
-    if match:
-        return {
-            'team': match.group(1),
-            'runs': int(match.group(2)),
-            'wickets': int(match.group(3)),
-            'overs': float(match.group(4))
-        }
+    """Extract the latest visible innings score across Cricbuzz scorecard layouts."""
+    # Prefer the canonical scorecard header, but Cricbuzz sometimes moves the
+    # score into alternate column/text nodes during the innings interval.
+    candidates = []
+    for selector in (
+        'div.cb-scrd-hdr-rw',
+        '[class*="scrd-hdr"]',
+        '[class*="score-card"]',
+        '[class*="scorecard"]',
+    ):
+        for element in soup.select(selector):
+            text = re.sub(r'\s+', ' ', element.get_text(" ", strip=True))
+            if text and text not in candidates:
+                candidates.append(text)
+
+    # Fall back only to text nodes that actually contain a cricket score.
+    for node in soup.find_all(string=re.compile(r'\d+\s*-\s*\d+\s*\(\d', re.I)):
+        text = re.sub(r'\s+', ' ', str(node)).strip()
+        if text and text not in candidates:
+            candidates.append(text)
+
+    patterns = (
+        re.compile(r'([A-Z][A-Z0-9]{1,9})\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)', re.I),
+        re.compile(r'([A-Za-z][A-Za-z .&\'-]{1,30}?)\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)'),
+    )
+    for score_text in candidates:
+        for pattern in patterns:
+            match = pattern.search(score_text)
+            if match:
+                return {
+                    'team': re.sub(r'\s+', ' ', match.group(1)).strip(),
+                    'runs': int(match.group(2)),
+                    'wickets': int(match.group(3)),
+                    'overs': float(match.group(4))
+                }
     return None
 
 def extract_run_rate(soup):
