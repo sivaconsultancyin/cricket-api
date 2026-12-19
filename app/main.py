@@ -68,6 +68,9 @@ def fetch_match_detail(match_id):
             for key in ("run_rate", "start_time", "match_date", "status", "teams"):
                 if data.get(key) in (None, [], "Unknown") and best_metadata.get(key) not in (None, []):
                     data[key] = best_metadata[key]
+            # An innings-break label is more specific than a stale LIVE badge.
+            if best_metadata.get("status") == "Innings Break":
+                data["status"] = "Innings Break"
         data["scorecard_available"] = bool(
             data.get("current_score") or data.get("batting") or data.get("bowling")
         )
