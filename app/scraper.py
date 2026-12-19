@@ -425,6 +425,9 @@ def extract_live_matches(soup):
         title = anchor.get("title") or anchor.get_text(" ", strip=True)
         if not title:
             continue
+        # Keep the original card title: display cleanup below removes
+        # format/status prefixes that are needed for filtering.
+        raw_title = title
         title = re.sub(r"^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\s*", "", title, flags=re.I)
         title = re.sub(r"([a-z])([A-Z])", r"\1 \2", title)
         title = re.sub(
@@ -444,7 +447,7 @@ def extract_live_matches(soup):
                 break
             card_text = card.get_text(" ", strip=True)
             if card_text and len(card_text) <= 700:
-                normalized = card_text.lower()
+                normalized = (card_text + ' ' + raw_title).lower()
                 if re.search(
                     r"\b(won|completed|complete|abandoned|no\s+result|drawn|match\s+over|stumps)\b",
                     normalized
@@ -460,7 +463,7 @@ def extract_live_matches(soup):
         metadata = _homepage_match_metadata(soup, match_id)
         # Some homepage anchors contain only team names. Inspect nearby card
         # text as well as structured metadata to identify unofficial Tests.
-        format_context = [title]
+        format_context = [raw_title, title]
         format_card = anchor
         for _ in range(5):
             if format_card is None:
@@ -517,7 +520,7 @@ def extract_live_matches(soup):
             "teams": [clean_team_name(name) for name in teams[:2]],
             "title": title,
             "status": status,
-            "match_format": extract_match_format(title, metadata),
+            "match_format": extract_match_format(raw_title, metadata) or extract_match_format(title, metadata),
             "start_time": start_time
         })
 
