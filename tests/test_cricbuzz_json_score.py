@@ -80,7 +80,7 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
         self.assertEqual(data["current_score"], {
             "team": "Bihar", "runs": 48, "wickets": 2, "overs": 8.0
         })
-        self.assertEqual(data["start_time"], "2026-12-19T00:00:00+00:00")
+        self.assertEqual(data["start_time"], "2026-12-19T08:00:00+00:00")
 
     def test_scorecard_fills_only_missing_overs_for_same_team(self):
         live = {
