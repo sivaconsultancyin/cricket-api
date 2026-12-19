@@ -10,6 +10,7 @@ from .config import Config
 from .utils import setup_logging, success_response, error_response, json_error_response
 from .scraper import (
     fetch_page,
+    fetch_cricbuzz_match_json,
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
@@ -18,14 +19,21 @@ from .scraper import (
 )
 
 def fetch_match_detail(match_id):
-    """Try Cricbuzz's supported match-page URL variants and accept only a real match page."""
+    """Prefer Cricbuzz match-centre JSON; fall back to HTML only when needed."""
+    json_data, json_error = fetch_cricbuzz_match_json(match_id)
+    if json_data and json_data.get("title"):
+        # Preserve the existing route contract while the normalized data comes
+        # from JSON. A tiny soup object is sufficient for callers that check None.
+        from bs4 import BeautifulSoup
+        return BeautifulSoup("<html></html>", "lxml"), json_data, None
+
     paths = (
         f"/live-cricket-scorecard/{match_id}",
         f"/live-cricket-scores/{match_id}",
         f"/live-cricket-full-commentary/{match_id}",
         f"/cricket-match-facts/{match_id}",
     )
-    last_error = "http_404"
+    last_error = json_error or "http_404"
     for path in paths:
         soup, error = fetch_page(f"{Config.CRICBUZZ_URL}{path}")
         if soup is None:
@@ -34,8 +42,12 @@ def fetch_match_detail(match_id):
                 return None, None, error
             continue
         data = extract_match_data(soup)
-        if data.get("title"):
+        # A title alone is not evidence of a scorecard. Keep trying page variants
+        # until actual score/status metadata is found; last title remains fallback.
+        if data.get("scorecard_available") or data.get("status") not in (None, "Unknown"):
             return soup, data, None
+        if not last_error or last_error == "http_404":
+            last_error = "scorecard_unavailable"
     return None, None, last_error
 
 
