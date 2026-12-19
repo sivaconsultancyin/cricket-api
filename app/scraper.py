@@ -246,7 +246,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
                 "isCompleted", "isInningsComplete", "inningsComplete", "isDeclared"
             ))
             completed = explicit_complete or card_index < len(innings_cards) - 1 or bool(
-                re.search(r"complete|result|won|draw|abandon", str(status), flags=re.I)
+                re.search(r"complete|result|won|draw|abandon|innings\\s+break", str(status), flags=re.I)
             )
             extras = _as_number(_first(details, "extras", "totalExtras"), int)
             target = _as_number(_first(details, "target", "targetRuns") or _first(card, "target", "targetRuns"), int)
@@ -263,6 +263,10 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
                     "target": target,
                     "completed": completed,
                 })
+        if len(innings_scores) >= 2 and innings_scores[1].get("target") is None:
+            first_innings_runs = innings_scores[0].get("runs")
+            if isinstance(first_innings_runs, int):
+                innings_scores[1]["target"] = first_innings_runs + 1
         # Prefer the latest innings with a valid score; preserve earlier innings
         # totals during innings breaks if the live miniscore is temporarily empty.
         # Cricbuzz lists innings chronologically; the last entry is the
