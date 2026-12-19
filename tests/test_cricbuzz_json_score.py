@@ -73,5 +73,18 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
         self.assertFalse(data["scorecard_available"])
 
 
+    def test_live_miniscore_is_not_overwritten_by_stale_scorecard(self):
+        live = {
+            "matchHeader": {"team1": {"name": "A"}, "team2": {"name": "B"}},
+            "miniscore": {"batTeam": {"teamName": "B", "teamScore": 101, "teamWkts": 2, "teamOvers": 12.3}},
+        }
+        scorecard = {"scoreCard": [{
+            "scoreDetails": {"runs": 99, "wickets": 2, "overs": 12.0},
+            "batTeamDetails": {"batTeamName": "B"},
+        }]}
+        data = parse_cricbuzz_json(2, live, scorecard)
+        self.assertEqual(data["current_score"]["runs"], 101)
+
+
 if __name__ == "__main__":
     unittest.main()
