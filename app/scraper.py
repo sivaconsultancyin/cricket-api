@@ -456,10 +456,6 @@ def extract_match_data(soup):
 
 def extract_status(soup):
     """Extract match status, including the innings interval state."""
-    complete_div = soup.find('div', class_='cb-text-complete')
-    if complete_div:
-        return complete_div.get_text(" ", strip=True)
-
     page_text = re.sub(r'\s+', ' ', soup.get_text(" ", strip=True))
     innings_break = soup.find(
         string=re.compile(r'innings?\s+break|break\s+between\s+innings', re.I)
@@ -468,6 +464,10 @@ def extract_status(soup):
         return re.sub(r'\s+', ' ', str(innings_break)).strip()
     if re.search(r'\binnings?\s+break\b|\bbreak\s+between\s+innings\b', page_text, re.I):
         return "Innings Break"
+
+    complete_div = soup.find('div', class_='cb-text-complete')
+    if complete_div:
+        return complete_div.get_text(" ", strip=True)
 
     live_div = soup.find('div', class_='cb-text-live')
     if live_div:
@@ -503,7 +503,7 @@ def extract_current_score(soup):
             candidates.append(text)
 
     patterns = (
-        re.compile(r'([A-Z][A-Z0-9]{1,9})\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)', re.I),
+        re.compile(r'([A-Z][A-Z0-9]{1,9})\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)'),
         re.compile(r'([A-Za-z][A-Za-z .&\'-]{1,30}?)\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)'),
     )
     for score_text in candidates:
