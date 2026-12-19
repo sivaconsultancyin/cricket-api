@@ -402,6 +402,8 @@ def extract_match_format(title, metadata=None):
     if match:
         value = match.group(1).upper()
         return "ODI" if value == "OD" else value
+    if re.search(r"\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\b", title or "", re.I):
+        return "LIST_A"
     if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|hundred)\b", title or "", re.I):
         return "League/Domestic"
     return None
@@ -508,10 +510,26 @@ def extract_live_matches(soup):
             for _ in range(5):
                 if card is None:
                     break
+                # Cricbuzz schedule cards expose the authoritative epoch time
+                # on .schedule-date[timestamp] (sometimes in ng-bind).
+                date_elem = card.find(class_=re.compile(r"schedule-date", re.I))
+                if date_elem:
+                    timestamp_value = date_elem.get("timestamp") or date_elem.get("data-timestamp")
+                    if not timestamp_value:
+                        bound = date_elem.find(attrs={"ng-bind": True})
+                        timestamp_value = bound.get("ng-bind") if bound else None
+                    timestamp_match = re.search(r"\d{10,13}", str(timestamp_value or ""))
+                    if timestamp_match:
+                        epoch = int(timestamp_match.group(0))
+                        if epoch > 10_000_000_000:
+                            epoch /= 1000
+                        start_time = datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat()
+                        break
                 time_elem = card.find(["time", "span", "div"], class_=re.compile(r"sch-date|match-time|start-time", re.I))
                 if time_elem:
-                    start_time = time_elem.get("datetime") or time_elem.get_text(" ", strip=True)
-                    if start_time:
+                    candidate = time_elem.get("datetime") or time_elem.get_text(" ", strip=True)
+                    if candidate:
+                        start_time = candidate
                         break
                 card = card.parent
 
@@ -520,7 +538,11 @@ def extract_live_matches(soup):
             "teams": [clean_team_name(name) for name in teams[:2]],
             "title": title,
             "status": status,
-            "match_format": extract_match_format(raw_title, metadata) or extract_match_format(title, metadata),
+            "match_format": (
+                extract_match_format(" ".join(format_context), metadata)
+                or extract_match_format(raw_title, metadata)
+                or extract_match_format(title, metadata)
+            ),
             "start_time": start_time
         })
 
