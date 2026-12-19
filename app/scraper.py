@@ -298,21 +298,31 @@ def fetch_cricbuzz_match_json(match_id):
     """Fetch live miniscore first, then full innings scorecard as fallback/context."""
     base = f"{Config.CRICBUZZ_URL}/api/mcenter"
     live, live_error = fetch_json(f"{base}/comm/{match_id}")
+    # A 204/empty commentary response must not prevent us from trying the
+    # independent innings scorecard endpoint. This is especially important
+    # during innings breaks and when Cricbuzz temporarily suppresses comm.
     if live is None:
-        return None, live_error
+        scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
+        if scorecard is not None:
+            data = parse_cricbuzz_json(match_id, scorecard, scorecard)
+            if data and data.get("title"):
+                logger.info(
+                    "Match %s recovered through scorecard JSON after live feed error %s",
+                    match_id, live_error
+                )
+                return data, None
+        logger.info(
+            "Match %s unavailable from both live JSON (%s) and scorecard JSON (%s)",
+            match_id, live_error, scorecard_error
+        )
+        return None, scorecard_error or live_error
+
     # The compact live feed normally contains the score and current players.
     # Fetch the heavier scorecard only when the compact feed has no usable
     # innings total. Missing batter/bowler rows are common during transitions;
     # fetching the full scorecard for those gaps on every poll amplifies load.
     mini = live.get("miniscore") or live.get("miniScore") or {}
     has_score = _score_from_miniscore(mini) is not None
-    has_batters = bool(_player_rows([
-        mini.get("batsmanStriker") or {},
-        mini.get("batsmanNonStriker") or {},
-    ], "batting"))
-    has_bowler = bool(_player_rows([
-        mini.get("bowlerStriker") or mini.get("bowler") or {},
-    ], "bowling"))
     scorecard = None
     scorecard_error = None
     if not has_score:
