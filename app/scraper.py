@@ -257,19 +257,16 @@ def extract_live_matches(soup):
             continue
         match_id = int(match.group(1))
 
-        title = anchor.get("title") or anchor.get_text(" ", strip=True)
-        if not title:
-            continue
-        title = re.sub(r"^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\s*", "", title, flags=re.I)
-        title = re.sub(r"([a-z])([A-Z])", r"\1 \2", title)
-        title = re.sub(
-            r"\b((?:[A-Za-z]+\s+){1,4}[A-Za-z]+)\s+\1\b",
-            r"\1",
-            title,
-            flags=re.I
-        )
-        title = re.sub(r"([A-Za-z])\1{2,}", r"\1", title)
-        title = re.sub(r"\s+", " ", title).strip()
+        # Anchor text can accidentally include the entire Next.js page payload
+        # when Cricbuzz changes its card markup. Never treat that as a match title.
+        raw_title = anchor.get("title") or ""
+        title = re.sub(r"\\s+", " ", raw_title).strip()
+        if (not title or len(title) > 240 or "self.__next_f" in title
+                or "_next/static" in title or "commentaryPageData" in title):
+            title = ""
+        title = re.sub(r"^(WATCH NOW|T20I|ODI|Test|FC|T20|OD)\\s*", "", title, flags=re.I)
+        title = re.sub(r"([a-z])([A-Z])", r"\\1 \\2", title)
+        title = re.sub(r"\\s+", " ", title).strip()
 
         # Inspect only this match card; completion text always beats a LIVE badge.
         status = "Upcoming"
@@ -336,6 +333,21 @@ def extract_live_matches(soup):
             }
             codes = re.findall(r"\b(" + "|".join(team_map) + r")\b", title.upper())
             teams = list(dict.fromkeys(team_map[code] for code in codes))[:2]
+
+        # Recover a missing title only from source-backed team/competition metadata.
+        if not title and metadata and len(teams) >= 2:
+            title = f"{teams[0]} vs {teams[1]}"
+            description = metadata.get("matchDesc") or metadata.get("matchDescription")
+            series = metadata.get("seriesName") or metadata.get("tournamentName")
+            if description:
+                title += f", {description}"
+            if series and str(series).casefold() not in title.casefold():
+                title += f", {series}"
+        if not title and len(teams) >= 2:
+            title = f"{teams[0]} vs {teams[1]}"
+        if not title or len(title) > 240:
+            logger.warning("Skipping live match %s without safe title/team metadata", match_id)
+            continue
 
         start_time = _metadata_start_time(metadata)
         if not start_time:
