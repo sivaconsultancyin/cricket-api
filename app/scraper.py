@@ -216,11 +216,57 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
     run_rate = _as_number(_first(mini, "currentRunRate", "runRate", "rr"), float)
     batting = []
     bowling = []
+    innings_scores = []
 
     if isinstance(scorecard_payload, dict):
         cards = scorecard_payload.get("scoreCard") or scorecard_payload.get("scorecard") or []
         if isinstance(cards, dict):
             cards = [cards]
+        innings_cards = cards if isinstance(cards, list) else []
+        for card_index, card in enumerate(innings_cards):
+            if not isinstance(card, dict):
+                continue
+            details = card.get("scoreDetails") or {}
+            bat_team = card.get("batTeamDetails") or {}
+            bowl_team = card.get("bowlTeamDetails") or {}
+            batting_team = _first(bat_team, "batTeamName", "teamName", "teamSName", "teamShortName")
+            bowling_team = _first(bowl_team, "bowlTeamName", "teamName", "teamSName", "teamShortName")
+            runs = _as_number(_first(details, "runs", "score", "teamScore"), int)
+            wickets = _as_number(_first(details, "wickets", "wkts", "teamWkts"), int)
+            overs = _as_number(_first(details, "overs", "over", "oversFaced", "oversPlayed"), float)
+            overs_text = str(overs) if overs is not None else ""
+            over_parts = re.match(r"^(\\d+)(?:\\.(\\d))?$", overs_text)
+            legal_balls = None
+            if over_parts:
+                ball_part = int(over_parts.group(2) or 0)
+                if ball_part <= 5:
+                    legal_balls = int(over_parts.group(1)) * 6 + ball_part
+            innings_number = _as_number(_first(card, "inningsNumber", "innings_number", "inningsId"), int) or (card_index + 1)
+            explicit_complete = any(card.get(key) is True or details.get(key) is True for key in (
+                "isCompleted", "isInningsComplete", "inningsComplete", "isDeclared"
+            ))
+            completed = explicit_complete or card_index < len(innings_cards) - 1 or bool(
+                re.search(r"complete|result|won|draw|abandon|innings\\s+break", str(status), flags=re.I)
+            )
+            extras = _as_number(_first(details, "extras", "totalExtras"), int)
+            target = _as_number(_first(details, "target", "targetRuns") or _first(card, "target", "targetRuns"), int)
+            if runs is not None and wickets is not None and batting_team:
+                innings_scores.append({
+                    "innings_number": int(innings_number),
+                    "batting_team": clean_team_name(str(batting_team)),
+                    "bowling_team": clean_team_name(str(bowling_team)) if bowling_team else None,
+                    "runs": runs,
+                    "wickets": wickets,
+                    "overs": overs,
+                    "legal_balls": legal_balls,
+                    "extras": extras,
+                    "target": target,
+                    "completed": completed,
+                })
+        if len(innings_scores) >= 2 and innings_scores[1].get("target") is None:
+            first_innings_runs = innings_scores[0].get("runs")
+            if isinstance(first_innings_runs, int):
+                innings_scores[1]["target"] = first_innings_runs + 1
         # Prefer the latest innings with a valid score; preserve earlier innings
         # totals during innings breaks if the live miniscore is temporarily empty.
         # Cricbuzz lists innings chronologically; the last entry is the
@@ -291,6 +337,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         "scorecard_status": "available" if scorecard_available else "unavailable",
         "start_time": start_time,
         "current_score": current_score,
+        "current_innings": innings_scores[-1]["innings_number"] if innings_scores else None,
+        "innings": innings_scores,
         "run_rate": run_rate,
         "batting": batting,
         "bowling": bowling,
