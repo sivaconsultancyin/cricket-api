@@ -123,7 +123,6 @@ def create_app():
         })
 
     @app.route('/live-matches', methods=['GET'])
-    @cache_ttl(30)
     def live_matches():
         """Return all currently live matches with start times."""
         url = f"{Config.CRICBUZZ_URL}/"
@@ -306,7 +305,6 @@ def create_app():
         })
 
     @app.route('/matches/<int:match_id>/live', methods=['GET'])
-    @cache_ttl(5)
     def match_live(match_id):
         """Return live score for a specific match."""
         soup, data, error = fetch_match_detail(match_id)
@@ -345,7 +343,6 @@ def create_app():
         return success_response(response_data)
 
     @app.route('/matches/<int:match_id>/score', methods=['GET'])
-    @cache_ttl(5)
     def match_score(match_id):
         """Return detailed scorecard for a specific match."""
         return match_live(match_id)
