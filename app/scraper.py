@@ -185,7 +185,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
                 "wickets": _as_number(_first(details, "wickets", "wkts"), int),
                 "overs": _as_number(_first(details, "overs", "over"), float),
             }
-            if score["runs"] is not None and score["wickets"] is not None:
+            if score["runs"] is not None and score["wickets"] is not None and current_score is None:
                 current_score = score
                 rr = _as_number(_first(details, "runRate", "rr"), float)
                 if rr is not None:
@@ -237,8 +237,22 @@ def fetch_cricbuzz_match_json(match_id):
     live, live_error = fetch_json(f"{base}/comm/{match_id}")
     if live is None:
         return None, live_error
-    # Scorecard provides all innings and player figures, including innings breaks.
-    scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
+    # The compact live feed normally contains the score and current players.
+    # Fetch the heavier full scorecard only when those fields are missing (e.g.
+    # an innings break), keeping upstream requests and Render bandwidth low.
+    mini = live.get("miniscore") or live.get("miniScore") or {}
+    has_score = _score_from_miniscore(mini) is not None
+    has_batters = bool(_player_rows([
+        mini.get("batsmanStriker") or {},
+        mini.get("batsmanNonStriker") or {},
+    ], "batting"))
+    has_bowler = bool(_player_rows([
+        mini.get("bowlerStriker") or mini.get("bowler") or {},
+    ], "bowling"))
+    scorecard = None
+    scorecard_error = None
+    if not (has_score and has_batters and has_bowler):
+        scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
     data = parse_cricbuzz_json(match_id, live, scorecard)
     if data and data.get("title"):
         if scorecard_error:
