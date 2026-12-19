@@ -3,6 +3,18 @@ from bs4 import BeautifulSoup
 import app.main as main
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def reset_upcoming_snapshot_between_tests():
+    main._upcoming_snapshot = None
+    main._upcoming_snapshot_at = 0.0
+    yield
+    main._upcoming_snapshot = None
+    main._upcoming_snapshot_at = 0.0
+
+
 def test_upcoming_pagination_cache_isolated_by_query_parameters(monkeypatch):
     homepage = BeautifulSoup("<html></html>", "lxml")
     fixtures = [
