@@ -126,5 +126,40 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
         self.assertEqual(data["current_score"]["runs"], 101)
 
 
+    def test_scorecard_exposes_both_innings_and_completed_first_innings(self):
+        live = {
+            "matchHeader": {
+                "team1": {"name": "India"},
+                "team2": {"name": "Australia"},
+            },
+            "miniscore": {
+                "status": "Live",
+                "batTeam": {"teamName": "Australia", "teamScore": 41, "teamWkts": 1, "teamOvers": 6.2},
+            },
+        }
+        scorecard = {"scoreCard": [
+            {
+                "scoreDetails": {"runs": 188, "wickets": 10, "overs": 49.3, "extras": 8},
+                "batTeamDetails": {"batTeamName": "India"},
+                "bowlTeamDetails": {"bowlTeamName": "Australia"},
+            },
+            {
+                "scoreDetails": {"runs": 41, "wickets": 1, "overs": 6.2, "target": 189},
+                "batTeamDetails": {"batTeamName": "Australia"},
+                "bowlTeamDetails": {"bowlTeamName": "India"},
+            },
+        ]}
+        data = parse_cricbuzz_json(99, live, scorecard)
+        self.assertEqual(data["current_innings"], 2)
+        self.assertEqual(len(data["innings"]), 2)
+        self.assertEqual(data["innings"][0]["batting_team"], "India")
+        self.assertEqual(data["innings"][0]["runs"], 188)
+        self.assertTrue(data["innings"][0]["completed"])
+        self.assertEqual(data["innings"][1]["batting_team"], "Australia")
+        self.assertEqual(data["innings"][1]["target"], 189)
+        self.assertFalse(data["innings"][1]["completed"])
+
+
+
 if __name__ == "__main__":
     unittest.main()
