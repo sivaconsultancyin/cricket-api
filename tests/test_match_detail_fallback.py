@@ -46,6 +46,27 @@ class MatchDetailFallbackTests(unittest.TestCase):
         self.assertTrue(data["scorecard_available"])
         self.assertEqual(fetch.call_count, 2)
 
+
+    def test_prefers_innings_break_over_stale_live_badge(self):
+        stale = BeautifulSoup(
+            '<h1 class="cb-nav-hdr">Andhra vs Bihar, Group A</h1>'
+            '<div class="cb-text-live">Live</div>',
+            "lxml",
+        )
+        interval = BeautifulSoup(
+            '<h1 class="cb-nav-hdr">Andhra vs Bihar, Group A</h1>'
+            '<div>Innings Break</div>',
+            "lxml",
+        )
+
+        with patch("app.main.fetch_page", side_effect=[(stale, None), (interval, None), (interval, None), (interval, None)]):
+            soup, data, error = fetch_match_detail(165751)
+
+        self.assertIsNone(error)
+        self.assertIsNotNone(soup)
+        self.assertEqual(data["status"], "Innings Break")
+        self.assertIsNone(data["current_score"])
+
     def test_does_not_fabricate_score_when_all_variants_are_unavailable(self):
         shell = BeautifulSoup(
             '<h1 class="cb-nav-hdr">Andhra vs Bihar, Group A</h1>'
