@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 
 from bs4 import BeautifulSoup
 
@@ -30,6 +31,26 @@ class UpcomingMatchMetadataTests(unittest.TestCase):
     def test_test_match_prefix_is_not_lost_during_title_cleanup(self):
         matches = self.parse("Test India vs Australia")
         self.assertEqual(matches, [])
+
+    def test_schedule_date_timestamp_is_converted_to_iso_start_time(self):
+        timestamp = int(datetime(2026, 12, 20, 8, 15, tzinfo=timezone.utc).timestamp() * 1000)
+        html = (
+            '<div class="match-card">'
+            f'<div class="cb-col-25 schedule-date" timestamp="{timestamp}"></div>'
+            '<a href="/live-cricket-scores/12346" title="T20 7th Match">7th Match</a>'
+            '</div>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["start_time"], "2026-12-20T08:15:00+00:00")
+
+    def test_one_day_competition_context_maps_to_list_a(self):
+        html = (
+            '<div class="match-card">CSA Provincial One-Day Challenge '
+            '<a href="/live-cricket-scores/12347" title="15th Match">15th Match</a>'
+            '</div>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["match_format"], "LIST_A")
 
 
 if __name__ == "__main__":
