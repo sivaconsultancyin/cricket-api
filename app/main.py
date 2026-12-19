@@ -27,11 +27,11 @@ def fetch_match_detail(match_id):
         from bs4 import BeautifulSoup
         return BeautifulSoup("<html></html>", "lxml"), json_data, None
 
+    # Keep HTML as a last-resort compatibility path, but cap it at two
+    # variants. Four sequential page requests can stall a live poll for ~40s.
     paths = (
         f"/live-cricket-scorecard/{match_id}",
         f"/live-cricket-scores/{match_id}",
-        f"/live-cricket-full-commentary/{match_id}",
-        f"/cricket-match-facts/{match_id}",
     )
     last_error = json_error or "http_404"
     title_fallback = None
@@ -71,7 +71,12 @@ def cache_ttl(seconds=Config.CACHE_TTL):
                 if time.time() - timestamp < seconds:
                     return result
             result = func(*args, **kwargs)
-            cache[key] = (result, time.time())
+            # Do not cache server errors: a transient provider failure must not
+            # keep returning stale 5xx responses for the entire cache window.
+            response = result[0] if isinstance(result, tuple) and result else result
+            status_code = getattr(response, "status_code", None)
+            if status_code is None or status_code < 500:
+                cache[key] = (result, time.time())
             return result
         return wrapper
     return decorator

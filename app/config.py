@@ -6,6 +6,10 @@ class Config:
     START_TIME = time.time()
     CRICBUZZ_URL = "https://www.cricbuzz.com"
     REQUEST_TIMEOUT = 10
+    HTML_REQUEST_TIMEOUT = 6
+    JSON_REQUEST_TIMEOUT = 5
+    JSON_RETRIES = 2
+    RETRY_BACKOFF_SECONDS = 0.25
     CACHE_TTL = 15
     CORS_ORIGINS = [
         "https://blac-cricket-api.vercel.app",

@@ -2,6 +2,7 @@ import re
 import json
 from datetime import datetime, timezone
 import random
+import time
 import requests
 import logging
 from bs4 import BeautifulSoup
@@ -20,7 +21,7 @@ def fetch_page(url):
         'Cache-Control': 'no-cache'
     }
     try:
-        resp = requests.get(url, headers=headers, timeout=Config.REQUEST_TIMEOUT)
+        resp = requests.get(url, headers=headers, timeout=Config.HTML_REQUEST_TIMEOUT)
         resp.raise_for_status()
         logger.debug(f"Fetched {url}, status {resp.status_code}")
         return BeautifulSoup(resp.content, 'lxml'), None
@@ -42,25 +43,48 @@ def fetch_page(url):
 # Cricbuzz match-centre JSON extraction (primary live-score source)
 # ----------------------------------------------------------------------
 def fetch_json(url):
-    """Fetch a public Cricbuzz JSON response with bounded timeout and headers."""
+    """Fetch Cricbuzz JSON with a short timeout and bounded transient retries."""
     headers = {
         "User-Agent": get_random_agent(),
         "Accept": "application/json,text/plain,*/*",
         "Referer": "https://www.cricbuzz.com/",
     }
-    try:
-        response = requests.get(url, headers=headers, timeout=Config.REQUEST_TIMEOUT)
-        response.raise_for_status()
-        return response.json(), None
-    except requests.exceptions.Timeout:
-        return None, "timeout"
-    except requests.exceptions.ConnectionError:
-        return None, "connection_error"
-    except requests.exceptions.HTTPError as exc:
-        return None, f"http_{exc.response.status_code}"
-    except (ValueError, requests.exceptions.RequestException) as exc:
-        logger.warning("Cricbuzz JSON fetch failed for %s: %s", url, exc)
-        return None, "invalid_json"
+    attempts = max(1, int(Config.JSON_RETRIES) + 1)
+    last_error = "unknown"
+    for attempt in range(attempts):
+        try:
+            response = requests.get(
+                url, headers=headers, timeout=Config.JSON_REQUEST_TIMEOUT
+            )
+            response.raise_for_status()
+            return response.json(), None
+        except requests.exceptions.Timeout:
+            last_error = "timeout"
+        except requests.exceptions.ConnectionError:
+            last_error = "connection_error"
+        except requests.exceptions.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else 0
+            last_error = f"http_{status}"
+            if status not in (502, 503, 504):
+                logger.warning("Non-retryable Cricbuzz HTTP error %s for %s", status, url)
+                return None, last_error
+        except ValueError as exc:
+            logger.warning("Invalid Cricbuzz JSON from %s: %s", url, exc)
+            return None, "invalid_json"
+        except requests.exceptions.RequestException as exc:
+            logger.warning("Cricbuzz JSON request failed for %s: %s", url, exc)
+            return None, "request_error"
+
+        if attempt + 1 < attempts:
+            delay = Config.RETRY_BACKOFF_SECONDS * (2 ** attempt)
+            logger.warning(
+                "Transient Cricbuzz failure %s for %s; retry %s/%s in %.2fs",
+                last_error, url, attempt + 1, attempts - 1, delay
+            )
+            time.sleep(delay)
+
+    logger.warning("Cricbuzz JSON fetch exhausted retries for %s: %s", url, last_error)
+    return None, last_error
 
 
 def _as_number(value, cast=float):
@@ -263,8 +287,9 @@ def fetch_cricbuzz_match_json(match_id):
     if live is None:
         return None, live_error
     # The compact live feed normally contains the score and current players.
-    # Fetch the heavier full scorecard only when those fields are missing (e.g.
-    # an innings break), keeping upstream requests and Render bandwidth low.
+    # Fetch the heavier scorecard only when the compact feed has no usable
+    # innings total. Missing batter/bowler rows are common during transitions;
+    # fetching the full scorecard for those gaps on every poll amplifies load.
     mini = live.get("miniscore") or live.get("miniScore") or {}
     has_score = _score_from_miniscore(mini) is not None
     has_batters = bool(_player_rows([
@@ -276,7 +301,7 @@ def fetch_cricbuzz_match_json(match_id):
     ], "bowling"))
     scorecard = None
     scorecard_error = None
-    if not (has_score and has_batters and has_bowler):
+    if not has_score:
         scorecard, scorecard_error = fetch_json(f"{base}/scorecard/{match_id}")
     data = parse_cricbuzz_json(match_id, live, scorecard)
     if data and data.get("title"):
