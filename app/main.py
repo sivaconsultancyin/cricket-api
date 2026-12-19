@@ -20,7 +20,7 @@ from .scraper import (
 )
 
 def fetch_match_detail(match_id):
-    """Try Cricbuzz's supported match-page URL variants and accept only a real match page."""
+    """Try Cricbuzz URL variants until a scorecard is found, not merely a title."""
     paths = (
         f"/live-cricket-scorecard/{match_id}",
         f"/live-cricket-scores/{match_id}",
@@ -28,16 +28,52 @@ def fetch_match_detail(match_id):
         f"/cricket-match-facts/{match_id}",
     )
     last_error = "http_404"
+    first_valid = None
+    best_metadata = None
+
     for path in paths:
         soup, error = fetch_page(f"{Config.CRICBUZZ_URL}{path}")
         if soup is None:
             last_error = error or last_error
-            if error in ("timeout", "connection_error"):
-                return None, None, error
+            # One failed URL variant must not prevent checking the others.
             continue
+
         data = extract_match_data(soup)
-        if data.get("title"):
+        if not data.get("title"):
+            continue
+
+        if first_valid is None:
+            first_valid = (soup, data)
+
+        # A match shell can have a title but no score. Keep looking so an
+        # alternate commentary/facts page can supply the innings score.
+        if data.get("scorecard_available"):
             return soup, data, None
+
+        # Retain source-backed metadata, but never derive a score from RR.
+        if best_metadata is None:
+            best_metadata = dict(data)
+        else:
+            for key in ("run_rate", "start_time", "match_date"):
+                if best_metadata.get(key) is None and data.get(key) is not None:
+                    best_metadata[key] = data[key]
+            if data.get("status") == "Innings Break":
+                best_metadata["status"] = "Innings Break"
+            if len(best_metadata.get("teams") or []) < 2 and len(data.get("teams") or []) >= 2:
+                best_metadata["teams"] = data["teams"]
+
+    if first_valid is not None:
+        soup, data = first_valid
+        if best_metadata:
+            for key in ("run_rate", "start_time", "match_date", "status", "teams"):
+                if data.get(key) in (None, [], "Unknown") and best_metadata.get(key) not in (None, []):
+                    data[key] = best_metadata[key]
+        data["scorecard_available"] = bool(
+            data.get("current_score") or data.get("batting") or data.get("bowling")
+        )
+        data["scorecard_status"] = "available" if data["scorecard_available"] else "unavailable"
+        return soup, data, None
+
     return None, None, last_error
 
 
