@@ -503,7 +503,7 @@ def extract_current_score(soup):
             candidates.append(text)
 
     patterns = (
-        re.compile(r'([A-Z][A-Z0-9]{1,9})\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)', re.I),
+        re.compile(r'([A-Z][A-Z0-9]{1,9})\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)'),
         re.compile(r'([A-Za-z][A-Za-z .&\'-]{1,30}?)\s+(\d+)\s*-\s*(\d+)\s*\((\d+(?:\.\d+)?)\)'),
     )
     for score_text in candidates:
