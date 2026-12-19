@@ -57,7 +57,24 @@ def fetch_json(url):
                 url, headers=headers, timeout=Config.JSON_REQUEST_TIMEOUT
             )
             response.raise_for_status()
-            return response.json(), None
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+
+            if isinstance(payload, dict):
+                return payload, None
+
+            # Cricbuzz sometimes answers with an empty body or an HTML block/
+            # rate-limit page even when the HTTP status is 200. Treat that as
+            # a bounded transient provider failure, not as usable score data.
+            content_type = response.headers.get("Content-Type", "")
+            body_size = len(response.content or b"")
+            last_error = "invalid_json"
+            logger.warning(
+                "Non-JSON Cricbuzz response status=%s content_type=%r bytes=%s for %s",
+                response.status_code, content_type, body_size, url
+            )
         except requests.exceptions.Timeout:
             last_error = "timeout"
         except requests.exceptions.ConnectionError:
@@ -68,9 +85,6 @@ def fetch_json(url):
             if status not in (502, 503, 504):
                 logger.warning("Non-retryable Cricbuzz HTTP error %s for %s", status, url)
                 return None, last_error
-        except ValueError as exc:
-            logger.warning("Invalid Cricbuzz JSON from %s: %s", url, exc)
-            return None, "invalid_json"
         except requests.exceptions.RequestException as exc:
             logger.warning("Cricbuzz JSON request failed for %s: %s", url, exc)
             return None, "request_error"

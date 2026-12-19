@@ -55,6 +55,55 @@ class ProviderResilienceTests(unittest.TestCase):
         self.assertEqual(mock_fetch.call_count, 1)
         self.assertIn("/comm/12345", mock_fetch.call_args.args[0])
 
+    @patch.object(scraper.time, "sleep")
+    @patch.object(scraper.requests, "get")
+    def test_fetch_json_retries_empty_response_then_recovers(self, mock_get, _sleep):
+        empty = requests.Response()
+        empty.status_code = 200
+        empty.headers["Content-Type"] = "text/html"
+        empty._content = b""
+        valid = requests.Response()
+        valid.status_code = 200
+        valid.headers["Content-Type"] = "application/json"
+        valid._content = b'{"miniscore": {"runs": 42}}'
+        mock_get.side_effect = [empty, valid]
+
+        payload, error = scraper.fetch_json("https://example.test/live")
+
+        self.assertIsNone(error)
+        self.assertEqual(payload, {"miniscore": {"runs": 42}})
+        self.assertEqual(mock_get.call_count, 2)
+
+    @patch.object(scraper.time, "sleep")
+    @patch.object(scraper.requests, "get")
+    def test_fetch_json_bounds_retries_for_html_block_page(self, mock_get, _sleep):
+        html = requests.Response()
+        html.status_code = 200
+        html.headers["Content-Type"] = "text/html"
+        html._content = b"<html>temporarily unavailable</html>"
+        mock_get.return_value = html
+
+        payload, error = scraper.fetch_json("https://example.test/live")
+
+        self.assertIsNone(payload)
+        self.assertEqual(error, "invalid_json")
+        self.assertEqual(mock_get.call_count, scraper.Config.JSON_RETRIES + 1)
+
+    @patch.object(scraper.time, "sleep")
+    @patch.object(scraper.requests, "get")
+    def test_fetch_json_rejects_non_object_json(self, mock_get, _sleep):
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "application/json"
+        response._content = b'[]'
+        mock_get.return_value = response
+
+        payload, error = scraper.fetch_json("https://example.test/live")
+
+        self.assertIsNone(payload)
+        self.assertEqual(error, "invalid_json")
+        self.assertEqual(mock_get.call_count, scraper.Config.JSON_RETRIES + 1)
+
 
 if __name__ == "__main__":
     unittest.main()
