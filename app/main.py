@@ -15,7 +15,8 @@ from .scraper import (
     extract_match_data,
     is_test_match,
     clean_team_name,
-    extract_match_format
+    extract_match_format,
+    is_softball_match
 )
 
 def fetch_match_detail(match_id):
@@ -43,6 +44,35 @@ def fetch_match_detail(match_id):
 # Setup logging
 setup_logging()
 logger = logging.getLogger(__name__)
+
+# Stable per-process snapshot shared by all upcoming pagination requests.
+# Without this, page 1 and page 2 can scrape different homepage states and report
+# different totals while Cricbuzz is updating its fixture list.
+_UPCOMING_SNAPSHOT_TTL = 60
+_upcoming_snapshot = None
+_upcoming_snapshot_at = 0.0
+_upcoming_snapshot_lock = __import__("threading").Lock()
+
+
+def _get_upcoming_snapshot():
+    global _upcoming_snapshot, _upcoming_snapshot_at
+    now = time.time()
+    with _upcoming_snapshot_lock:
+        if _upcoming_snapshot is not None and now - _upcoming_snapshot_at < _UPCOMING_SNAPSHOT_TTL:
+            return _upcoming_snapshot, None
+        soup, error = fetch_page(f"{Config.CRICBUZZ_URL}/")
+        if soup is None:
+            return None, error
+        fixtures = extract_live_matches(soup)
+        _upcoming_snapshot = [
+            item for item in fixtures
+            if str(item.get("status", "")).strip().lower() == "upcoming"
+            and not is_test_match(item.get("title", ""))
+            and not is_softball_match(item.get("title", ""))
+        ]
+        _upcoming_snapshot_at = now
+        return _upcoming_snapshot, None
+
 
 # Simple in-memory cache
 def cache_ttl(seconds=Config.CACHE_TTL):
@@ -196,8 +226,8 @@ def create_app():
     @cache_ttl(60)
     def upcoming_matches():
         """Return paginated scheduled non-Test matches for the worldwide fixtures view."""
-        soup, error = fetch_page(f"{Config.CRICBUZZ_URL}/")
-        if soup is None:
+        scheduled, error = _get_upcoming_snapshot()
+        if scheduled is None:
             if error == "timeout":
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
             elif error == "connection_error":
@@ -213,12 +243,6 @@ def create_app():
         except (TypeError, ValueError):
             per_page = 20
 
-        matches = extract_live_matches(soup)
-        scheduled = [
-            m for m in matches
-            if str(m.get('status', '')).strip().lower() == 'upcoming'
-            and not is_test_match(m.get('title', ''))
-        ]
         total = len(scheduled)
         total_pages = (total + per_page - 1) // per_page
         start_index = (page - 1) * per_page

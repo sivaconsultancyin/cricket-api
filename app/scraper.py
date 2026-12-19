@@ -213,6 +213,17 @@ def extract_match_date_from_page(soup, title=None, metadata=None):
             continue
     return None
 
+def is_softball_match(title, metadata=None):
+    """Exclude softball-branded competitions from the cricket fixtures feed."""
+    parts = [title or ""]
+    if isinstance(metadata, dict):
+        for key in ("seriesName", "matchDesc", "matchDescription", "tournamentName", "competitionName"):
+            value = metadata.get(key)
+            if isinstance(value, str):
+                parts.append(value)
+    return bool(re.search(r"\bsoftball\b", " ".join(parts), flags=re.I))
+
+
 def extract_match_format(title, metadata=None):
     """Return a normalized limited-overs format when the source exposes it."""
     if isinstance(metadata, dict):
@@ -297,6 +308,9 @@ def extract_live_matches(soup):
         # and nearby card text before exposing the fixture to clients.
         if is_test_match(" ".join(format_context), metadata):
             logger.debug("Skipping Test/first-class match %s: %s", match_id, title)
+            continue
+        if is_softball_match(" ".join(format_context), metadata):
+            logger.debug("Skipping softball competition %s: %s", match_id, title)
             continue
 
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
