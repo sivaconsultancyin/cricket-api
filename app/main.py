@@ -74,9 +74,19 @@ def clear_schedule_cache():
 
 def get_schedule_snapshot():
     """Return a bounded, short-lived all-format schedule snapshot."""
-    now = time.monotonic()
-    with _schedule_cache_lock:
-        if _schedule_cache["expires_at"] > now:
+    if _schedule_cache["expires_at"] > time.monotonic():
+        return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []),
+                _schedule_cache["error"])
+
+    # Never make health checks wait behind an upstream refresh. If another
+    # request is refreshing, serve a stale snapshot or fail this data request
+    # quickly while the refresh continues.
+    if not _schedule_cache_lock.acquire(blocking=False):
+        if _schedule_cache["soup"] is not None:
+            return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []), None)
+        return None, [], "refresh_in_progress"
+    try:
+        if _schedule_cache["expires_at"] > time.monotonic():
             return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []),
                     _schedule_cache["error"])
 
@@ -84,8 +94,8 @@ def get_schedule_snapshot():
         soup, error = fetch_page(schedule_url)
         matches = extract_live_matches(soup, schedule_mode=True) if soup is not None else []
 
-        # Cricbuzz may serve an empty desktop schedule to automated clients.
-        # Try the mobile schedule once, with the same bounded redirect policy.
+        # Cricbuzz may serve an empty desktop schedule to automated clients or
+        # redirect the desktop host into a loop. Try the mobile host once.
         if not matches:
             mobile_url = "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all"
             mobile_soup, mobile_error = fetch_page(mobile_url)
@@ -97,11 +107,7 @@ def get_schedule_snapshot():
                 error = mobile_error or error
             else:
                 logger.warning("Mobile Cricbuzz schedule fallback failed: %s", mobile_error)
-        elif soup is None:
-            logger.warning("Desktop Cricbuzz schedule fetch failed: %s", error)
 
-        # Cache only a successful provider response. A transient failure must
-        # not poison the snapshot for the full TTL.
         if soup is not None:
             _schedule_cache.update(
                 expires_at=time.monotonic() + 45.0,
@@ -109,7 +115,11 @@ def get_schedule_snapshot():
                 matches=list(matches),
                 error=None,
             )
+        else:
+            logger.warning("Cricbuzz schedule fetch failed: %s", error)
         return soup, matches, error
+    finally:
+        _schedule_cache_lock.release()
 
 
 # Simple in-memory cache
@@ -129,19 +139,21 @@ def cache_ttl(seconds=Config.CACHE_TTL):
             # Serialize cache misses: concurrent polls share the first scrape
             # instead of launching duplicate Cricbuzz requests.
             with cache_lock:
-                if key in cache:
-                    result, timestamp = cache[key]
-                    if time.time() - timestamp < seconds:
-                        return result
-                result = func(*args, **kwargs)
-                # Never cache server errors; transient failures must be retried.
-                response = result[0] if isinstance(result, tuple) and result else result
-                status_code = getattr(response, "status_code", None)
-                if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
-                    status_code = result[1]
-                if status_code is None or status_code < 500:
+                cached = cache.get(key)
+                if cached and time.time() - cached[1] < seconds:
+                    return cached[0]
+
+            # Never hold the cache mutex while scraping: concurrent requests
+            # must not occupy every Gunicorn thread and starve /health.
+            result = func(*args, **kwargs)
+            response = result[0] if isinstance(result, tuple) and result else result
+            status_code = getattr(response, "status_code", None)
+            if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
+                status_code = result[1]
+            if status_code is None or status_code < 500:
+                with cache_lock:
                     cache[key] = (result, time.time())
-                return result
+            return result
         return wrapper
     return decorator
 
