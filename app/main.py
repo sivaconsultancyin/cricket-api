@@ -175,13 +175,17 @@ def create_app():
     @cache_ttl(60)
     def upcoming_matches():
         """Return scheduled fixtures across all available cricket formats."""
-        soup, error = fetch_page(f"{Config.CRICBUZZ_URL}/")
+        # The homepage only contains a small "current matches" carousel. It
+        # omits future fixtures (including dates later in the current month).
+        # Use Cricbuzz's all-categories schedule page as the source of truth.
+        schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
+        soup, error = fetch_page(schedule_url)
         if soup is None:
             if error == "timeout":
-                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz schedule is not responding')
             elif error == "connection_error":
-                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz')
-            return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch upcoming matches')
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz schedule')
+            return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch cricket schedule')
 
         # Paginate the complete fixture list, not just the first eight cards.
         # Keep a conservative page size to protect the free Render worker.
