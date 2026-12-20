@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.main import create_app
+from app.main import create_app, clear_schedule_cache
 
 
 class LiveMatchesEndpointTests(unittest.TestCase):
