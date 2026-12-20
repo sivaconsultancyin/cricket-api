@@ -86,14 +86,16 @@ def get_schedule_snapshot():
 
         # Cricbuzz may serve an empty desktop schedule to automated clients.
         # Try the mobile schedule once, with the same bounded redirect policy.
-        if soup is not None and not matches:
+        if not matches:
             mobile_url = "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all"
             mobile_soup, mobile_error = fetch_page(mobile_url)
             if mobile_soup is not None:
                 mobile_matches = extract_live_matches(mobile_soup, schedule_mode=True)
                 if mobile_matches:
                     soup, matches, error = mobile_soup, mobile_matches, None
-            elif error is None:
+            elif soup is None:
+                error = mobile_error or error
+            else:
                 logger.warning("Mobile Cricbuzz schedule fallback failed: %s", mobile_error)
         elif soup is None:
             logger.warning("Desktop Cricbuzz schedule fetch failed: %s", error)
