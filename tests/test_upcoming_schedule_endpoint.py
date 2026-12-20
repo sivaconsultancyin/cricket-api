@@ -122,5 +122,60 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         )
 
 
+    @patch("app.main.fetch_match_detail")
+    @patch("app.main.extract_live_matches")
+    @patch("app.main.fetch_page")
+    def test_live_feed_includes_verified_long_running_tests_only(
+        self, fetch_page, extract_live_matches, fetch_match_detail
+    ):
+        homepage = object()
+        schedule = object()
+        fetch_page.side_effect = [(homepage, None), (schedule, None)]
+        live_homepage = {
+            "id": 90, "teams": ["X", "Y"], "title": "X vs Y",
+            "status": "live", "match_format": "T20",
+            "start_time": "2026-12-20T08:00:00+00:00",
+        }
+        test_live = {
+            "id": 201, "teams": ["South Africa", "England"],
+            "title": "South Africa vs England, 1st Test", "status": "upcoming",
+            "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
+        }
+        test_done = {
+            "id": 202, "teams": ["Australia", "New Zealand"],
+            "title": "Australia vs New Zealand, 2nd Test", "status": "upcoming",
+            "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
+        }
+        test_unknown = {
+            "id": 203, "teams": ["India", "Sri Lanka"],
+            "title": "India vs Sri Lanka, Test", "status": "upcoming",
+            "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
+        }
+        extract_live_matches.side_effect = [[live_homepage], [test_live, test_done, test_unknown]]
+
+        def detail(match_id):
+            if match_id == 201:
+                return object(), {
+                    "title": test_live["title"], "teams": test_live["teams"],
+                    "status": "Day 2: South Africa batting",
+                    "scorecard_available": True, "current_score": {"runs": 100},
+                }, None
+            if match_id == 202:
+                return object(), {"title": test_done["title"], "status": "Match drawn"}, None
+            return object(), {"title": test_unknown["title"], "status": "Unknown"}, None
+
+        fetch_match_detail.side_effect = detail
+        response = self.client.get("/live-matches")
+        payload = response.get_json()["data"]
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201})
+        test_row = next(row for row in payload["matches"] if row["id"] == 201)
+        self.assertEqual(test_row["status"], "Live")
+        self.assertEqual(test_row["match_format"], "TEST")
+        self.assertNotIn(202, {row["id"] for row in payload["matches"]})
+        self.assertNotIn(203, {row["id"] for row in payload["matches"]})
+
+
 if __name__ == "__main__":
     unittest.main()
