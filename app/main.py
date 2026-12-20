@@ -23,6 +23,24 @@ def fetch_match_detail(match_id):
     """Prefer Cricbuzz match-centre JSON; fall back to HTML only when needed."""
     json_data, json_error = fetch_cricbuzz_match_json(match_id)
     if json_data and json_data.get("title"):
+        # The scorecard JSON often has teams/status but omits the scheduled
+        # start time. Fetch one match-centre HTML page to fill that field from
+        # Cricbuzz's explicit "Match starts at ... GMT" text.
+        if not json_data.get("start_time"):
+            html_soup, html_error = fetch_page(
+                f"{Config.CRICBUZZ_URL}/live-cricket-scores/{match_id}"
+            )
+            if html_soup is not None:
+                html_start = extract_start_time_from_match_page(html_soup)
+                if html_start:
+                    json_data["start_time"] = html_start
+                if len(json_data.get("teams") or []) < 2:
+                    html_data = extract_match_data(html_soup)
+                    if len(html_data.get("teams") or []) >= 2:
+                        json_data["teams"] = html_data["teams"][:2]
+            elif html_error:
+                logger.debug("Match %s HTML start-time enrichment unavailable: %s", match_id, html_error)
+
         # Preserve the existing route contract while the normalized data comes
         # from JSON. A tiny soup object is sufficient for callers that check None.
         from bs4 import BeautifulSoup
