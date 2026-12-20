@@ -32,7 +32,7 @@ def _status_for(event):
     )
     if status_type.get("completed") or state == "post":
         return "Completed"
-    if state == "in" or re.search(r"\b(live|in progress|innings break)\b", label, re.I):
+    if state == "in" or re.search(r"\\b(live|in progress|innings break)\\b", label, re.I):
         return "Live"
     if state == "pre":
         return "Upcoming"
@@ -59,20 +59,12 @@ def _team_names(event):
     return names[:2]
 
 
-def _is_test_match(text):
-    return bool(re.search(
-        r"\b(?:only\s+)?(?:unofficial\s+)?test\b|\bfirst[- ]class\b|\bfour[- ]day\b",
-        text or "",
-        re.I,
-    ))
-
-
 def _match_format(text):
-    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", text or "", re.I):
+    if re.search(r"\\b(?:only\\s+)?(?:unofficial\\s+)?test\\b", text or "", re.I):
         return "TEST"
-    if re.search(r"\b(first[- ]class|four[- ]day)\b", text or "", re.I):
+    if re.search(r"\\b(first[- ]class|four[- ]day)\\b", text or "", re.I):
         return "FIRST_CLASS"
-    match = re.search(r"\b(T20I|ODI|T20|OD|THE HUNDRED|100)\b", text or "", re.I)
+    match = re.search(r"\\b(T20I|ODI|T20|OD|THE HUNDRED|100)\\b", text or "", re.I)
     if not match:
         return None
     value = match.group(1).upper()
@@ -208,7 +200,7 @@ def espn_summary():
             "data": payload,
         })
     except (requests.RequestException, ValueError) as exc:
-        logger.warning("ESPN cricket summary unavailable for %s/%s: %s", league_id, event_id, exc)
+        logger.warning("ESPN match summary unavailable for %s/%s: %s", league_id, event_id, exc)
         return jsonify({
             "success": False,
             "source": "ESPN",
