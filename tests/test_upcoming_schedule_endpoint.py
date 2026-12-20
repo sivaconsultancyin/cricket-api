@@ -1,11 +1,12 @@
 import unittest
 from unittest.mock import patch
 
-from app.main import create_app
+from app.main import create_app, clear_schedule_cache
 
 
 class UpcomingScheduleEndpointTests(unittest.TestCase):
     def setUp(self):
+        clear_schedule_cache()
         self.client = create_app().test_client()
 
     @patch("app.main.extract_live_matches")
@@ -30,7 +31,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self.assertEqual(second.get_json()["data"]["matches"][0]["id"], 2)
         self.assertEqual(first.get_json()["data"]["pagination"]["total"], 2)
         self.assertEqual(second.get_json()["data"]["pagination"]["page"], 2)
-        self.assertEqual(fetch_page.call_count, 2)
+        self.assertEqual(fetch_page.call_count, 1)
         self.assertEqual(
             fetch_page.call_args_list[0].args[0],
             "https://www.cricbuzz.com/cricket-schedule/upcoming-series/all",
