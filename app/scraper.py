@@ -273,7 +273,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             wickets = _as_number(_first(details, "wickets", "wkts", "teamWkts"), int)
             overs = _as_number(_first(details, "overs", "over", "oversFaced", "oversPlayed"), float)
             overs_text = str(overs) if overs is not None else ""
-            over_parts = re.match(r"^(\\d+)(?:\\.(\\d))?$", overs_text)
+            over_parts = re.match(r"^(\d+)(?:\\.(\d))?$", overs_text)
             legal_balls = None
             if over_parts:
                 ball_part = int(over_parts.group(2) or 0)
@@ -284,7 +284,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
                 "isCompleted", "isInningsComplete", "inningsComplete", "isDeclared"
             ))
             completed = explicit_complete or card_index < len(innings_cards) - 1 or bool(
-                re.search(r"complete|result|won|draw|abandon|innings\\s+break", str(status), flags=re.I)
+                re.search(r"complete|result|won|draw|abandon|innings\s+break", str(status), flags=re.I)
             )
             extras = _as_number(_first(details, "extras", "totalExtras"), int)
             target = _as_number(_first(details, "target", "targetRuns") or _first(card, "target", "targetRuns"), int)
@@ -557,10 +557,10 @@ def _schedule_dates_by_match_id(soup):
     """Associate provider date headings with following schedule match links."""
     dates = {}
     current_date = None
-    heading = re.compile(r"^(?:MON|TUE|WED|THU|FRI|SAT|SUN),?\\s+([A-Z]{3})\\s+(\\d{1,2})\\s+(\\d{4})$", re.I)
+    heading = re.compile(r"^(?:MON|TUE|WED|THU|FRI|SAT|SUN),?\s+([A-Z]{3})\s+(\d{1,2})\s+(\d{4})$", re.I)
     for node in soup.descendants:
         if isinstance(node, str):
-            value = re.sub(r"\\s+", " ", str(node)).strip()
+            value = re.sub(r"\s+", " ", str(node)).strip()
             found = heading.fullmatch(value)
             if found:
                 try:
@@ -572,7 +572,7 @@ def _schedule_dates_by_match_id(soup):
                     current_date = None
         elif getattr(node, "name", None) == "a":
             href = node.get("href", "")
-            match = re.search(r"/live-cricket-scores/(\\d+)", href)
+            match = re.search(r"/live-cricket-scores/(\d+)", href)
             if match and current_date:
                 dates[int(match.group(1))] = current_date
     return dates
@@ -773,7 +773,7 @@ def extract_start_time_from_match_page(soup):
     # "Match starts at Dec 21, 03:15 GMT" (UTC, with no year).
     page_text = soup.get_text(" ", strip=True)
     starts = re.search(
-        r"Match\\s+starts\\s+at\\s+([A-Za-z]{3,9})\\s+(\\d{1,2}),\\s*(\\d{1,2}:\\d{2})\\s*(GMT|UTC)",
+        r"Match\s+starts\s+at\s+([A-Za-z]{3,9})\s+(\d{1,2}),\s*(\d{1,2}:\d{2})\s*(GMT|UTC)",
         page_text,
         re.I,
     )
@@ -796,11 +796,11 @@ def extract_start_time_from_match_page(soup):
     for item in info_items:
         text = item.get_text(" ", strip=True)
         if 'Date & Time' in text or 'Start Time' in text:
-            time_match = re.search(r'(\\d{1,2}:\\d{2}\\s*(?:AM|PM).*?LOCAL)', text, re.I)
+            time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)
             if time_match:
                 return time_match.group(1)
 
-    time_pattern = re.compile(r'\\d{1,2}:\\d{2}\\s*(?:AM|PM).*?LOCAL', re.I)
+    time_pattern = re.compile(r'\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL', re.I)
     time_elem = soup.find(string=time_pattern)
     return time_elem.strip() if time_elem else None
 
