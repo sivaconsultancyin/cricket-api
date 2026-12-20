@@ -478,12 +478,12 @@ def _teams_from_match_title(title):
     if not title:
         return []
     cleaned = re.sub(
-        r"\\s*[-|]\\s*(?:upcoming match|preview|live|innings? break|day\\s*[1-5].*)$",
+        r"\s*[-|]\s*(?:upcoming match|preview|live|innings? break|day\s*[1-5].*)$",
         "",
         str(title),
         flags=re.I,
     )
-    found = re.search(r"^\\s*(.+?)\\s+vs\\.?\\s+(.+?)(?:,|$)", cleaned, flags=re.I)
+    found = re.search(r"^\s*(.+?)\s+vs\.?\s+(.+?)(?:,|$)", cleaned, flags=re.I)
     if not found:
         return []
     teams = [clean_team_name(found.group(1)), clean_team_name(found.group(2))]
@@ -626,11 +626,11 @@ def extract_live_matches(soup, schedule_mode=False):
         # Prefer explicit status in this match's own title over unrelated
         # badges found in a shared ancestor container.
         title_status = raw_title.lower()
-        if re.search(r"\\b(upcoming match|preview|scheduled)\\b", title_status):
+        if re.search(r"\b(upcoming match|preview|scheduled)\b", title_status):
             status = "Upcoming"
-        elif re.search(r"\\b(innings? break|in progress|live|day\\s*[1-5])\\b", title_status):
+        elif re.search(r"\b(innings? break|in progress|live|day\s*[1-5])\b", title_status):
             status = "Live"
-        elif re.search(r"\\b(won|completed|complete|result|drawn|abandoned|no\\s+result|match\\s+over)\\b", title_status):
+        elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
             status = "Completed"
 
         # The all-categories schedule page is authoritative for scheduled
