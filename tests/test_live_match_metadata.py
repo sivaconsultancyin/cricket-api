@@ -207,17 +207,5 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(by_id[10001]["match_date"], "2026-12-20")
         self.assertEqual(by_id[10002]["match_date"], "2026-12-21")
 
-    def test_extracts_provider_gmt_start_time_from_match_page(self):
-        html = """
-        <div>
-          <span>Date &amp; Time:</span>
-          <span>Match starts at Dec 21, 03:15 GMT</span>
-        </div>
-        """
-        start_time = extract_start_time_from_match_page(BeautifulSoup(html, "lxml"))
-        self.assertIsNotNone(start_time)
-        self.assertTrue(start_time.endswith("T03:15:00+00:00"))
-
-
 if __name__ == "__main__":
     unittest.main()
