@@ -230,7 +230,7 @@ def create_app():
         # Publish only verifiable future fixtures: a real date/time, two teams,
         # and no result wording. This prevents historical "Won" cards and
         # title-only links from being mislabeled as Upcoming.
-        from datetime import datetime, timezone
+        from datetime import datetime, timezone, timedelta
         now = datetime.now(timezone.utc)
         result_words = re.compile(
             r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
@@ -254,7 +254,32 @@ def create_app():
             except (TypeError, ValueError):
                 rejected["missing_datetime"] += 1
                 continue
+            is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FC"}
             if parsed_start <= now:
+                # A Test can remain in progress for up to five days. Never
+                # discard it solely because its scheduled start is in the past:
+                # consult the authoritative match-centre before classifying it.
+                if is_test and parsed_start >= now - timedelta(days=5):
+                    try:
+                        detail_soup, detail, detail_error = fetch_match_detail(int(match["id"]))
+                    except Exception:
+                        logger.exception("Test match status lookup failed for %s", match.get("id"))
+                        detail, detail_error = None, "lookup_error"
+                    detail_status = str((detail or {}).get("status") or "").strip().lower()
+                    completed = bool(re.search(r"\\b(complete|completed|result|won|drawn|abandoned|no result)\\b", detail_status))
+                    live_evidence = bool(
+                        (detail or {}).get("scorecard_available")
+                        or (detail or {}).get("current_score")
+                        or re.search(r"\\b(live|in progress|innings break|day.?[1-5])\\b", detail_status)
+                    )
+                    if completed:
+                        rejected["completed_test"] = rejected.get("completed_test", 0) + 1
+                    elif live_evidence:
+                        rejected["live_test"] = rejected.get("live_test", 0) + 1
+                    else:
+                        # Unknown/failed detail must not be mislabeled Upcoming.
+                        rejected["unverified_test"] = rejected.get("unverified_test", 0) + 1
+                    continue
                 rejected["not_upcoming"] += 1
                 continue
             if result_words.search(str(match.get('title') or '')):
