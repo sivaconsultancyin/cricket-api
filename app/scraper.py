@@ -496,7 +496,7 @@ def extract_match_format(title, metadata=None):
     return None
 
 
-def extract_live_matches(soup):
+def extract_live_matches(soup, schedule_mode=False):
     """Extract match cards across all available cricket formats."""
     matches = []
     all_links = soup.find_all("a", href=True)
@@ -565,6 +565,14 @@ def extract_live_matches(soup):
                         status = "Live"
                     break
             card = card.parent
+
+        # The all-categories upcoming-series page is itself the provider's
+        # schedule feed. Ancestor text can include unrelated completed/live
+        # cards (or page-level result snippets), so do not let those snippets
+        # reclassify a scheduled fixture. Live/homepage callers retain the
+        # normal per-match status detection above.
+        if schedule_mode:
+            status = "Upcoming"
 
         # Some homepage anchors contain only team names. Inspect nearby card
         # text as well as structured metadata to identify unofficial Tests.
