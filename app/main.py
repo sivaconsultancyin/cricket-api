@@ -186,7 +186,7 @@ def create_app():
         # Use Cricbuzz's all-categories schedule page as the source of truth.
         schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
         soup, error = fetch_page(schedule_url)
-        matches = extract_live_matches(soup) if soup is not None else []
+        matches = extract_live_matches(soup, schedule_mode=True) if soup is not None else []
 
         # Cricbuzz sometimes serves a different/empty desktop schedule payload
         # to automated clients. Retry the same all-categories schedule on its
@@ -195,7 +195,7 @@ def create_app():
             mobile_url = "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all"
             mobile_soup, mobile_error = fetch_page(mobile_url)
             if mobile_soup is not None:
-                mobile_matches = extract_live_matches(mobile_soup)
+                mobile_matches = extract_live_matches(mobile_soup, schedule_mode=True)
                 if mobile_matches:
                     soup, matches, error = mobile_soup, mobile_matches, None
             elif soup is None:
@@ -218,6 +218,12 @@ def create_app():
             per_page = min(50, max(1, int(request.args.get('per_page', '20'))))
         except (TypeError, ValueError):
             per_page = 20
+
+        status_counts = {}
+        for match in matches:
+            status = str(match.get('status', 'unknown')).strip().lower() or 'unknown'
+            status_counts[status] = status_counts.get(status, 0) + 1
+        logger.info("Upcoming schedule parsed %s unique matches; status distribution=%s", len(matches), status_counts)
 
         scheduled = [
             m for m in matches
