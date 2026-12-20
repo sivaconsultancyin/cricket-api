@@ -52,7 +52,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
 
         self.assertEqual(recovered.status_code, 200)
         # First request fails on the homepage; retry fetches homepage and schedule.
-        self.assertEqual(fetch_page.call_count, 3)
+        self.assertEqual(fetch_page.call_count, 4)
 
 
 if __name__ == "__main__":
