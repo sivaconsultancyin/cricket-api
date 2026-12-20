@@ -44,6 +44,45 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["status"], "Completed")
 
 
+
+    def test_embedded_in_progress_state_marks_live_without_badge(self):
+        payload = {
+            "matchInfo": {
+                "matchId": 24680,
+                "team1": {"teamName": "India"},
+                "team2": {"teamName": "Australia"},
+                "state": "In Progress",
+            }
+        }
+        html = f"""
+        <script type="application/json">{json.dumps(payload)}</script>
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/24680/odi">India vs Australia</a>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Live")
+
+    def test_embedded_completed_state_is_not_live(self):
+        payload = {
+            "matchInfo": {
+                "matchId": 24681,
+                "team1": {"teamName": "India"},
+                "team2": {"teamName": "Australia"},
+                "state": "Complete",
+            }
+        }
+        html = f"""
+        <script type="application/json">{json.dumps(payload)}</script>
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/24681/odi">India vs Australia</a>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Completed")
+
     def test_collapses_repeated_team_labels_in_card_title(self):
         html = """
         <div class="cb-mtch-crd">
