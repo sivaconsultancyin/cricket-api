@@ -649,20 +649,25 @@ def extract_live_matches(soup, schedule_mode=False):
                     break
             card = card.parent
 
-        # Prefer explicit status in this match's own title over unrelated
-        # badges found in a shared ancestor container.
+        # On the schedule page, classify from this match's own title only;
+        # shared ancestor badges can belong to a different fixture.
         title_status = raw_title.lower()
-        if re.search(r"\b(upcoming match|preview|scheduled)\b", title_status):
-            status = "Upcoming"
-        elif re.search(r"\b(innings? break|in progress|live|day\s*[1-5])\b", title_status):
-            status = "Live"
-        elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
-            status = "Completed"
-
-        # The all-categories schedule page is authoritative for scheduled
-        # fixtures; unrelated ancestor text must not reclassify those cards.
-        if schedule_mode and status not in {"Live", "Completed"}:
-            status = "Upcoming"
+        if schedule_mode:
+            if re.search(r"\b(upcoming match|preview|scheduled)\b", title_status):
+                status = "Upcoming"
+            elif re.search(r"\b(innings? break|in progress|live|day\s*[1-5])\b", title_status):
+                status = "Live"
+            elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
+                status = "Completed"
+            else:
+                status = "Upcoming"
+        else:
+            if re.search(r"\b(upcoming match|preview|scheduled)\b", title_status):
+                status = "Upcoming"
+            elif re.search(r"\b(innings? break|in progress|live|day\s*[1-5])\b", title_status):
+                status = "Live"
+            elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
+                status = "Completed"
 
         # Some homepage anchors contain only team names. Inspect nearby card
         # text as well as structured metadata to identify unofficial Tests.
