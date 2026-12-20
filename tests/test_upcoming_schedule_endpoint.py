@@ -38,6 +38,30 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
+    def test_rejects_past_incomplete_and_result_fixtures(self, fetch_page, extract_live_matches):
+        fetch_page.return_value = (object(), None)
+        extract_live_matches.return_value = [
+            {"id": 10, "teams": ["A", "B"], "title": "A vs B", "status": "upcoming",
+             "match_format": "TEST", "start_time": "2026-12-21T00:00:00+00:00"},
+            {"id": 11, "teams": [], "title": "Unknown fixture", "status": "upcoming",
+             "match_format": "T20", "start_time": "2026-12-22T00:00:00+00:00"},
+            {"id": 12, "teams": ["C", "D"], "title": "C vs D", "status": "upcoming",
+             "match_format": "T20", "start_time": None},
+            {"id": 13, "teams": ["E", "F"], "title": "E vs F - E Won", "status": "upcoming",
+             "match_format": "LIST_A", "start_time": "2026-12-23T00:00:00+00:00"},
+            {"id": 14, "teams": ["G", "H"], "title": "G vs H", "status": "upcoming",
+             "match_format": "ODI", "start_time": "2026-12-19T00:00:00+00:00"},
+        ]
+
+        response = self.client.get("/upcoming-matches?page=1&per_page=50")
+        payload = response.get_json()["data"]
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["id"] for row in payload["matches"]], [10])
+        self.assertEqual(payload["pagination"]["total"], 1)
+
+    @patch("app.main.extract_live_matches")
+    @patch("app.main.fetch_page")
     def test_falls_back_to_mobile_all_schedule_when_desktop_has_no_cards(
         self, fetch_page, extract_live_matches
     ):
