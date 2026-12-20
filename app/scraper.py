@@ -521,8 +521,22 @@ def extract_live_matches(soup):
         title = re.sub(r"([A-Za-z])\1{2,}", r"\1", title)
         title = re.sub(r"\s+", " ", title).strip()
 
-        # Inspect only this match card; completion text always beats a LIVE badge.
-        status = "Upcoming"
+        # Cricbuzz's embedded matchInfo state is often the only reliable
+        # live indicator: homepage cards can omit the LIVE badge entirely.
+        metadata_state = ""
+        if isinstance(metadata, dict):
+            metadata_state = str(
+                _first(metadata, "state", "status", "statusText", "matchStatus", "matchState") or ""
+            ).strip()
+        metadata_state_lower = metadata_state.lower()
+        if re.search(r"\b(in progress|live|innings? break|day.?\s*[1-5]|stumps?)\b", metadata_state_lower):
+            status = "Live"
+        elif re.search(r"\b(complete|completed|result|won|abandoned|no result|drawn)\b", metadata_state_lower):
+            status = "Completed"
+        else:
+            status = "Upcoming"
+
+        # Inspect only this match card; explicit completion text always wins.
         card = anchor
         for _ in range(5):
             if card is None:
