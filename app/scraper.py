@@ -661,7 +661,7 @@ def extract_live_matches(soup, schedule_mode=False):
 
         # The all-categories schedule page is authoritative for scheduled
         # fixtures; unrelated ancestor text must not reclassify those cards.
-        if schedule_mode:
+        if schedule_mode and status not in {"Live", "Completed"}:
             status = "Upcoming"
 
         # Some homepage anchors contain only team names. Inspect nearby card
