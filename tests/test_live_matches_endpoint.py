@@ -31,8 +31,10 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.get_json(), second.get_json())
-        fetch_page.assert_called_once()
-        extract_live_matches.assert_called_once()
+        # Homepage plus the all-categories schedule are both scraped once;
+        # the route response itself is still cached for three seconds.
+        self.assertEqual(fetch_page.call_count, 2)
+        self.assertEqual(extract_live_matches.call_count, 2)
         fetch_match_detail.assert_not_called()
 
     @patch("app.main.fetch_page")
@@ -48,7 +50,8 @@ class LiveMatchesEndpointTests(unittest.TestCase):
             recovered = self.client.get("/live-matches")
 
         self.assertEqual(recovered.status_code, 200)
-        self.assertEqual(fetch_page.call_count, 2)
+        # First request fails on the homepage; retry fetches homepage and schedule.
+        self.assertEqual(fetch_page.call_count, 3)
 
 
 if __name__ == "__main__":
