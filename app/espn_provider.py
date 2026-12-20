@@ -68,6 +68,10 @@ def _is_test_match(text):
 
 
 def _match_format(text):
+    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", text or "", re.I):
+        return "TEST"
+    if re.search(r"\b(first[- ]class|four[- ]day)\b", text or "", re.I):
+        return "FIRST_CLASS"
     match = re.search(r"\b(T20I|ODI|T20|OD|THE HUNDRED|100)\b", text or "", re.I)
     if not match:
         return None
@@ -106,8 +110,6 @@ def extract_espn_matches(payload):
                     title = f"{teams[0]} vs {teams[1]}"
                 title = str(title or league_name)
                 context = " ".join((title, str(league_name), str(event.get("format") or "")))
-                if _is_test_match(context):
-                    continue
                 seen.add(str(event_id))
                 result.append({
                     "id": str(event_id),
