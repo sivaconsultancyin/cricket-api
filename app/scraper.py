@@ -553,10 +553,36 @@ def extract_match_format(title, metadata=None):
     return None
 
 
+def _schedule_dates_by_match_id(soup):
+    """Associate provider date headings with following schedule match links."""
+    dates = {}
+    current_date = None
+    heading = re.compile(r"^(?:MON|TUE|WED|THU|FRI|SAT|SUN),?\\s+([A-Z]{3})\\s+(\\d{1,2})\\s+(\\d{4})$", re.I)
+    for node in soup.descendants:
+        if isinstance(node, str):
+            value = re.sub(r"\\s+", " ", str(node)).strip()
+            found = heading.fullmatch(value)
+            if found:
+                try:
+                    current_date = datetime.strptime(
+                        f"{found.group(1)} {int(found.group(2))} {int(found.group(3))}",
+                        "%b %d %Y",
+                    ).date().isoformat()
+                except ValueError:
+                    current_date = None
+        elif getattr(node, "name", None) == "a":
+            href = node.get("href", "")
+            match = re.search(r"/live-cricket-scores/(\\d+)", href)
+            if match and current_date:
+                dates[int(match.group(1))] = current_date
+    return dates
+
+
 def extract_live_matches(soup, schedule_mode=False):
     """Extract match cards across all available cricket formats."""
     matches = []
     all_links = soup.find_all("a", href=True)
+    schedule_dates = _schedule_dates_by_match_id(soup) if schedule_mode else {}
     logger.debug("Found %s total links on the page", len(all_links))
 
     for anchor in all_links:
@@ -678,6 +704,7 @@ def extract_live_matches(soup, schedule_mode=False):
             teams = list(dict.fromkeys(team_map[code] for code in codes))[:2]
 
         start_time = _metadata_start_time(metadata)
+        match_date = schedule_dates.get(match_id)
         if not start_time:
             card = anchor
             for _ in range(5):
@@ -716,7 +743,8 @@ def extract_live_matches(soup, schedule_mode=False):
                 or extract_match_format(raw_title, metadata)
                 or extract_match_format(title, metadata)
             ),
-            "start_time": start_time
+            "start_time": start_time,
+            "match_date": match_date
         })
 
     unique = {item["id"]: item for item in matches}
