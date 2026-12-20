@@ -508,6 +508,7 @@ def create_app():
         })
 
     @app.route('/matches/<int:match_id>/live', methods=['GET'])
+    @cache_ttl(5)
     def match_live(match_id):
         """Return live score for a specific match."""
         soup, data, error = fetch_match_detail(match_id)
