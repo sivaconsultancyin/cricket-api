@@ -225,10 +225,45 @@ def create_app():
             status_counts[status] = status_counts.get(status, 0) + 1
         logger.info("Upcoming schedule parsed %s unique matches; status distribution=%s", len(matches), status_counts)
 
-        scheduled = [
-            m for m in matches
-            if str(m.get('status', '')).strip().lower() == 'upcoming'
-        ]
+        # A schedule page can contain stale result cards and incomplete links.
+        # Publish only verifiable future fixtures: a real date/time, two teams,
+        # and no result wording. This prevents historical "Won" cards and
+        # title-only links from being mislabeled as Upcoming.
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
+        result_words = re.compile(
+            r"\\b(?:won|completed|complete|result|drawn|abandoned|no\\s+result|match\\s+over)\\b",
+            re.IGNORECASE
+        )
+        scheduled = []
+        rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
+        for match in matches:
+            if str(match.get('status', '')).strip().lower() != 'upcoming':
+                rejected["not_upcoming"] += 1
+                continue
+            teams = match.get('teams') or []
+            if len(teams) < 2 or not all(str(team).strip() for team in teams[:2]):
+                rejected["missing_teams"] += 1
+                continue
+            start_time = match.get('start_time')
+            try:
+                parsed_start = datetime.fromisoformat(str(start_time).replace('Z', '+00:00'))
+                if parsed_start.tzinfo is None:
+                    parsed_start = parsed_start.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                rejected["missing_datetime"] += 1
+                continue
+            if parsed_start <= now:
+                rejected["not_upcoming"] += 1
+                continue
+            if result_words.search(str(match.get('title') or '')):
+                rejected["result_title"] += 1
+                continue
+            scheduled.append(match)
+        logger.info(
+            "Upcoming fixture validation kept=%s rejected=%s",
+            len(scheduled), rejected
+        )
         total = len(scheduled)
         total_pages = (total + per_page - 1) // per_page
         start_index = (page - 1) * per_page
