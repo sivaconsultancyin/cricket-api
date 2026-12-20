@@ -173,7 +173,7 @@ def create_app():
             candidates = []
             for item in schedule_matches:
                 fmt = str(item.get("match_format") or "").strip().upper()
-                if fmt not in {"TEST", "TEST MATCH", "FIRST CLASS", "FC"}:
+                if fmt not in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}:
                     continue
                 try:
                     started = datetime.fromisoformat(str(item.get("start_time")).replace("Z", "+00:00"))
@@ -315,7 +315,7 @@ def create_app():
             except (TypeError, ValueError):
                 rejected["missing_datetime"] += 1
                 continue
-            is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FC"}
+            is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}
             if parsed_start <= now:
                 # A Test can remain in progress for up to five days. Never
                 # discard it solely because its scheduled start is in the past:
