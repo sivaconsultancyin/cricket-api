@@ -6,6 +6,7 @@ from app.main import create_app, clear_schedule_cache
 
 class LiveMatchesEndpointTests(unittest.TestCase):
     def setUp(self):
+        clear_schedule_cache()
         self.app = create_app()
         self.client = self.app.test_client()
 
