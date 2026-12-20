@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.espn_provider import espn_blueprint, extract_espn_matches
+from app.espn_provider import espn_blueprint, extract_espn_matches, _match_format
 
 
 class ESPNProviderTests(unittest.TestCase):
@@ -10,6 +10,14 @@ class ESPNProviderTests(unittest.TestCase):
         app = Flask(__name__)
         app.register_blueprint(espn_blueprint)
         self.client = app.test_client()
+
+    def test_match_format_classifies_long_form_cricket(self):
+        self.assertEqual(_match_format("Test India vs Australia"), "TEST")
+        self.assertEqual(_match_format("Only Test Championship"), "TEST")
+        self.assertEqual(_match_format("Unofficial Test Match"), "TEST")
+        self.assertEqual(_match_format("First-Class Championship"), "FIRST_CLASS")
+        self.assertEqual(_match_format("First Class Match"), "FIRST_CLASS")
+        self.assertEqual(_match_format("Four-Day Match"), "FIRST_CLASS")
 
     def test_extracts_matches_from_multiple_leagues_including_tests(self):
         payload = {
