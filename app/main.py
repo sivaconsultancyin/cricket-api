@@ -3,7 +3,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
-from threading import Lock
+from threading import Lock, Thread
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from markupsafe import escape
@@ -77,6 +77,92 @@ def fetch_match_detail(match_id, include_start_time=False):
 # Setup logging
 setup_logging()
 logger = logging.getLogger(__name__)
+
+# Live-score provider poller: one upstream refresh every three seconds,
+# alternating the live/score phase. The two public routes share this snapshot.
+_live_match_ids = []
+_live_match_ids_lock = Lock()
+_live_score_snapshots = {}
+_live_score_snapshots_lock = Lock()
+_poller_start_lock = Lock()
+_poller_started = False
+
+
+def set_live_match_ids(match_ids):
+    """Publish the currently live match IDs for the background provider poller."""
+    normalized = []
+    for match_id in match_ids:
+        try:
+            normalized.append(int(match_id))
+        except (TypeError, ValueError):
+            continue
+    with _live_match_ids_lock:
+        _live_match_ids[:] = list(dict.fromkeys(normalized))
+
+
+def get_polled_match_detail(match_id):
+    """Serve the latest provider snapshot; fetch synchronously only on first miss."""
+    with _live_score_snapshots_lock:
+        snapshot = _live_score_snapshots.get(int(match_id))
+    if snapshot:
+        return snapshot[0], snapshot[1], snapshot[2]
+    return fetch_match_detail(int(match_id))
+
+
+def _live_score_poll_loop():
+    while True:
+        with _live_match_ids_lock:
+            match_ids = list(_live_match_ids)
+        if not match_ids:
+            time.sleep(3)
+            continue
+
+        started = time.monotonic()
+
+        def refresh_match(match_id):
+            try:
+                soup, data, error = fetch_match_detail(match_id)
+                if soup is not None and data:
+                    with _live_score_snapshots_lock:
+                        _live_score_snapshots[match_id] = (soup, data, error, time.monotonic())
+                    logger.info(
+                        "Provider score refreshed match_id=%s score=%s",
+                        match_id, data.get("current_score")
+                    )
+                else:
+                    logger.warning(
+                        "Provider score refresh failed match_id=%s: %s",
+                        match_id, error
+                    )
+            except Exception:
+                logger.exception("Provider score refresh crashed for match_id=%s", match_id)
+
+        # Refresh all currently live matches, with bounded provider concurrency.
+        with ThreadPoolExecutor(max_workers=min(3, len(match_ids))) as executor:
+            futures = [executor.submit(refresh_match, match_id) for match_id in match_ids]
+            for future in as_completed(futures):
+                future.result()
+
+        # Start the next provider refresh cycle no sooner than three seconds
+        # after this cycle began; slow provider responses naturally extend it.
+        elapsed = time.monotonic() - started
+        time.sleep(max(0.0, 3.0 - elapsed))
+
+
+def start_live_score_poller():
+    """Start exactly one daemon poller in the single Gunicorn worker."""
+    global _poller_started
+    with _poller_start_lock:
+        if _poller_started:
+            return
+        Thread(
+            target=_live_score_poll_loop,
+            name="cricket-live-score-poller",
+            daemon=True,
+        ).start()
+        _poller_started = True
+        logger.info("Live-score provider poller started: refreshes all live matches every 3 seconds (max 3 concurrent)")
+
 
 # Shared schedule snapshot: live and upcoming endpoints consume the same
 # provider response instead of independently scraping Cricbuzz on every poll.
@@ -330,6 +416,7 @@ def create_app():
                 logger.warning("Skipping malformed live match entry: %s", exc)
                 continue
 
+        set_live_match_ids([match["id"] for match in clean_matches])
         logger.info("Returning %s currently live matches", len(clean_matches))
         return success_response({'matches': clean_matches})
 
@@ -508,9 +595,10 @@ def create_app():
         })
 
     @app.route('/matches/<int:match_id>/live', methods=['GET'])
+    @cache_ttl(3)
     def match_live(match_id):
         """Return live score for a specific match."""
-        soup, data, error = fetch_match_detail(match_id)
+        soup, data, error = get_polled_match_detail(match_id)
         if soup is None:
             if error == "timeout":
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')

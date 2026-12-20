@@ -55,5 +55,31 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         self.assertEqual(fetch_page.call_count, 4)
 
 
+    @patch("app.main.fetch_match_detail")
+    def test_match_live_reuses_provider_score_with_short_cache(self, fetch_match_detail):
+        fetch_match_detail.return_value = (
+            object(),
+            {
+                "title": "India vs Australia",
+                "teams": ["India", "Australia"],
+                "status": "Live",
+                "scorecard_available": True,
+                "scorecard_status": "available",
+                "current_score": {"runs": 100, "wickets": 2, "overs": 12.0},
+                "batting": [],
+                "bowling": [],
+            },
+            None,
+        )
+
+        first = self.client.get("/matches/12345/live")
+        second = self.client.get("/matches/12345/live")
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.get_json(), second.get_json())
+        fetch_match_detail.assert_called_once_with(12345)
+
+
 if __name__ == "__main__":
     unittest.main()
