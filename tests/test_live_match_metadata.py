@@ -207,5 +207,45 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(by_id[10001]["match_date"], "2026-12-20")
         self.assertEqual(by_id[10002]["match_date"], "2026-12-21")
 
+
+    def test_future_test_schedule_date_overrides_stale_live_state_and_day_label(self):
+        payload = {
+            "matchInfo": {
+                "matchId": 22222,
+                "team1": {"teamName": "Australia"},
+                "team2": {"teamName": "New Zealand"},
+                "matchFormat": "TEST",
+                "state": "In Progress",
+            }
+        }
+        html = f"""
+        <script type="application/json">{json.dumps(payload)}</script>
+        <section>
+          <h3>MON, DEC 21 2026</h3>
+          <a href="/live-cricket-scores/22222/test-match">Australia vs New Zealand, 1st Test, Day 1</a>
+        </section>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"), schedule_mode=True)
+
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Upcoming")
+        self.assertEqual(matches[0]["match_date"], "2026-12-21")
+        self.assertEqual(matches[0]["match_format"], "TEST")
+
+    def test_future_schedule_timestamp_overrides_stale_live_badge(self):
+        html = """
+        <section>
+          <div class="schedule-card">
+            <a href="/live-cricket-scores/22223/odi">India vs Australia, ODI</a>
+            <span class="schedule-date" timestamp="1797894000000"></span>
+            <span class="cb-text-live">Live</span>
+          </div>
+        </section>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"), schedule_mode=True)
+
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Upcoming")
+
 if __name__ == "__main__":
     unittest.main()
