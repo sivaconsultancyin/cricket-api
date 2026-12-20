@@ -746,7 +746,7 @@ def extract_live_matches(soup, schedule_mode=False):
         # still wins so historical cards are never republished as fixtures.
         if schedule_mode:
             has_result_wording = bool(re.search(
-                r"\\b(won|completed|complete|result|drawn|abandoned|no\\s+result|match\\s+over)\\b",
+                r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
                 raw_title,
                 flags=re.I,
             ))
