@@ -504,6 +504,8 @@ def extract_live_matches(soup):
             continue
         match_id = int(match.group(1))
 
+        metadata = _homepage_match_metadata(soup, match_id)
+
         title = anchor.get("title") or anchor.get_text(" ", strip=True)
         if not title:
             continue
@@ -557,7 +559,6 @@ def extract_live_matches(soup):
                     break
             card = card.parent
 
-        metadata = _homepage_match_metadata(soup, match_id)
         # Some homepage anchors contain only team names. Inspect nearby card
         # text as well as structured metadata to identify unofficial Tests.
         format_context = [raw_title, title]
