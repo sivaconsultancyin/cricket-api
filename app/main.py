@@ -19,14 +19,14 @@ from .scraper import (
     clean_team_name
 )
 
-def fetch_match_detail(match_id):
+def fetch_match_detail(match_id, include_start_time=False):
     """Prefer Cricbuzz match-centre JSON; fall back to HTML only when needed."""
     json_data, json_error = fetch_cricbuzz_match_json(match_id)
     if json_data and json_data.get("title"):
         # The scorecard JSON often has teams/status but omits the scheduled
         # start time. Fetch one match-centre HTML page to fill that field from
         # Cricbuzz's explicit "Match starts at ... GMT" text.
-        if not json_data.get("start_time"):
+        if include_start_time and not json_data.get("start_time"):
             html_soup, html_error = fetch_page(
                 f"{Config.CRICBUZZ_URL}/live-cricket-scores/{match_id}"
             )
@@ -440,7 +440,7 @@ def create_app():
         # Resolve missing team labels/times for at most six records per page.
         def enrich(match):
             match_id = int(match['id'])
-            detail_soup, detail, detail_error = fetch_match_detail(match_id)
+            detail_soup, detail, detail_error = fetch_match_detail(match_id, include_start_time=True)
             if detail_soup is None:
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
