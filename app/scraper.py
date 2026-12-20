@@ -738,6 +738,38 @@ def extract_live_matches(soup, schedule_mode=False):
                         break
                 card = card.parent
 
+        # The all-categories schedule page is date-oriented. Embedded matchInfo
+        # can be stale (for example, "In Progress" on a schedule card), and
+        # multi-day Test titles commonly contain "Day 1" before play begins.
+        # For schedule mode, a provider-published future date/time is stronger
+        # evidence than stale live metadata or a Day N label. Result wording
+        # still wins so historical cards are never republished as fixtures.
+        if schedule_mode:
+            has_result_wording = bool(re.search(
+                r"\\b(won|completed|complete|result|drawn|abandoned|no\\s+result|match\\s+over)\\b",
+                raw_title,
+                flags=re.I,
+            ))
+            provider_future = False
+            if match_date:
+                try:
+                    provider_day = datetime.fromisoformat(str(match_date)).date()
+                    provider_future = provider_day > datetime.now(timezone.utc).date()
+                except (TypeError, ValueError):
+                    pass
+            if not provider_future and start_time:
+                try:
+                    provider_start = datetime.fromisoformat(str(start_time).replace("Z", "+00:00"))
+                    if provider_start.tzinfo is None:
+                        provider_start = provider_start.replace(tzinfo=timezone.utc)
+                    provider_future = provider_start > datetime.now(timezone.utc)
+                except (TypeError, ValueError):
+                    pass
+            if has_result_wording:
+                status = "Completed"
+            elif provider_future:
+                status = "Upcoming"
+
         matches.append({
             "id": match_id,
             "teams": [clean_team_name(name) for name in teams[:2]],
