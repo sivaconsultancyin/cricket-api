@@ -780,17 +780,16 @@ def extract_start_time_from_match_page(soup):
     if starts:
         now = datetime.now(timezone.utc)
         month_text, day_text, clock_text = starts.group(1), starts.group(2), starts.group(3)
+        candidates = []
         for year in (now.year - 1, now.year, now.year + 1):
             try:
-                candidate = datetime.strptime(
+                candidates.append(datetime.strptime(
                     f"{year} {month_text[:3]} {int(day_text)} {clock_text}",
                     "%Y %b %d %H:%M",
-                ).replace(tzinfo=timezone.utc)
+                ).replace(tzinfo=timezone.utc))
             except ValueError:
                 continue
-            if abs((candidate - now).total_seconds()) <= 183 * 86400:
-                return candidate.isoformat()
-        return None
+        return min(candidates, key=lambda value: abs((value - now).total_seconds())).isoformat() if candidates else None
 
     # Older match pages sometimes expose a local-time label instead.
     info_items = soup.find_all('div', class_='cb-col')
