@@ -161,5 +161,65 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
 
 
 
+    def test_cricbuzz_prefixed_player_fields_and_current_miniscore_priority(self):
+        live = {
+            "matchHeader": {
+                "matchDescription": "South Africa vs England, 1st Test",
+                "team1": {"name": "South Africa"},
+                "team2": {"name": "England"},
+            },
+            "miniscore": {
+                "status": "South Africa 332-10 (92.2)",
+                "batTeam": {"teamName": "South Africa", "teamScore": 332, "teamWkts": 10, "teamOvers": 92.2},
+                "currentRunRate": 3.6,
+                "batsmanStriker": {
+                    "batName": "Aiden Markram", "batRuns": 10, "batBalls": 24,
+                    "batFours": 1, "batSixes": 0, "batStrikeRate": 41.67,
+                },
+                "batsmanNonStriker": {
+                    "batName": "Marques Ackerman", "batRuns": 124, "batBalls": 122,
+                    "batFours": 14, "batSixes": 1, "batStrikeRate": 101.64,
+                },
+                "bowlerStriker": {
+                    "bowlName": "Ollie Robinson", "bowlOvers": 20.2, "bowlMaidens": 5,
+                    "bowlRuns": 69, "bowlWickets": 3, "bowlEconomy": 3.4,
+                },
+            },
+        }
+        scorecard = {"scoreCard": [{
+            "scoreDetails": {"runs": 332, "wickets": 10, "overs": 92.2, "runRate": 3.6},
+            "batTeamDetails": {
+                "batTeamName": "South Africa",
+                "batsmenData": {
+                    "1": {"batName": "Other Batter", "batRuns": 8, "batBalls": 15, "batStrikeRate": 53.33},
+                },
+            },
+            "bowlTeamDetails": {
+                "bowlTeamName": "England",
+                "bowlersData": {
+                    "1": {"bowlName": "Ollie Robinson", "bowlOvers": 20.2, "bowlRuns": 69, "bowlWickets": 3, "bowlEconomy": 3.4},
+                    "2": {"bowlName": "Gus Atkinson", "bowlOvers": 21.0, "bowlRuns": 51, "bowlWickets": 4, "bowlEconomy": 2.4},
+                },
+            },
+        }]}
+        data = parse_cricbuzz_json(148030, live, scorecard)
+
+        self.assertEqual(data["current_score"], {
+            "team": "South Africa", "runs": 332, "wickets": 10, "overs": 92.2,
+        })
+        self.assertEqual(data["run_rate"], 3.6)
+        self.assertEqual(data["batting"][0], {
+            "name": "Aiden Markram", "runs": 10, "balls": 24,
+            "fours": 1, "sixes": 0, "sr": 41.67,
+        })
+        self.assertEqual(data["batting"][1]["name"], "Marques Ackerman")
+        self.assertEqual(data["batting"][1]["runs"], 124)
+        self.assertEqual(data["batting"][1]["balls"], 122)
+        self.assertEqual(data["bowling"][0]["name"], "Ollie Robinson")
+        self.assertEqual(data["bowling"][0]["wickets"], 3)
+        self.assertEqual(data["bowling"][1]["name"], "Gus Atkinson")
+        self.assertEqual(data["bowling"][1]["wickets"], 4)
+
+
 if __name__ == "__main__":
     unittest.main()
