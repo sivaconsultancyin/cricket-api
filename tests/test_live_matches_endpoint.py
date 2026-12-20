@@ -56,7 +56,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
 
 
     @patch("app.main.fetch_match_detail")
-    def test_match_live_reuses_provider_score_for_five_seconds(self, fetch_match_detail):
+    def test_match_live_reuses_provider_score_with_short_cache(self, fetch_match_detail):
         fetch_match_detail.return_value = (
             object(),
             {
