@@ -104,6 +104,49 @@ class ProviderResilienceTests(unittest.TestCase):
         self.assertEqual(error, "invalid_json")
         self.assertEqual(mock_get.call_count, scraper.Config.JSON_RETRIES + 1)
 
+    @patch.object(scraper.requests, "get")
+    def test_fetch_page_stops_provider_redirect_loop(self, mock_get):
+        redirect = requests.Response()
+        redirect.status_code = 302
+        redirect.headers["Location"] = "https://www.cricbuzz.com/cricket-schedule/upcoming-series/all"
+        mock_get.return_value = redirect
+
+        soup, error = scraper.fetch_page("https://www.cricbuzz.com/cricket-schedule/upcoming-series/all")
+
+        self.assertIsNone(soup)
+        self.assertEqual(error, "redirect_loop")
+        self.assertEqual(mock_get.call_count, 1)
+        self.assertFalse(mock_get.call_args.kwargs["allow_redirects"])
+
+    @patch.object(scraper.requests, "get")
+    def test_fetch_page_caps_unique_redirect_hops(self, mock_get):
+        redirects = []
+        for host in ("www.cricbuzz.com", "m.cricbuzz.com", "www.cricbuzz.com", "m.cricbuzz.com"):
+            response = requests.Response()
+            response.status_code = 302
+            response.headers["Location"] = f"https://{host}/next"
+            redirects.append(response)
+        mock_get.side_effect = redirects
+
+        soup, error = scraper.fetch_page("https://www.cricbuzz.com/start")
+
+        self.assertIsNone(soup)
+        self.assertEqual(error, "redirect_limit")
+        self.assertEqual(mock_get.call_count, 4)
+
+    @patch.object(scraper.requests, "get")
+    def test_fetch_page_blocks_redirects_outside_cricbuzz(self, mock_get):
+        redirect = requests.Response()
+        redirect.status_code = 302
+        redirect.headers["Location"] = "https://example.com/away"
+        mock_get.return_value = redirect
+
+        soup, error = scraper.fetch_page("https://www.cricbuzz.com/start")
+
+        self.assertIsNone(soup)
+        self.assertEqual(error, "redirect_blocked")
+        self.assertEqual(mock_get.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
