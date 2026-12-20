@@ -233,7 +233,7 @@ def create_app():
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
         result_words = re.compile(
-            r"\\b(?:won|completed|complete|result|drawn|abandoned|no\\s+result|match\\s+over)\\b",
+            r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
             re.IGNORECASE
         )
         scheduled = []
