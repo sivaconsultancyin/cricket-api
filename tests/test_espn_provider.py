@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from app.espn_provider import espn_blueprint, extract_espn_matches
+from app.espn_provider import espn_blueprint, extract_espn_matches, _match_format
 
 
 class ESPNProviderTests(unittest.TestCase):
@@ -11,7 +11,15 @@ class ESPNProviderTests(unittest.TestCase):
         app.register_blueprint(espn_blueprint)
         self.client = app.test_client()
 
-    def test_extracts_matches_from_multiple_leagues_and_excludes_tests(self):
+    def test_match_format_classifies_long_form_cricket(self):
+        self.assertEqual(_match_format("Test India vs Australia"), "TEST")
+        self.assertEqual(_match_format("Only Test Championship"), "TEST")
+        self.assertEqual(_match_format("Unofficial Test Match"), "TEST")
+        self.assertEqual(_match_format("First-Class Championship"), "FIRST_CLASS")
+        self.assertEqual(_match_format("First Class Match"), "FIRST_CLASS")
+        self.assertEqual(_match_format("Four-Day Match"), "FIRST_CLASS")
+
+    def test_extracts_matches_from_multiple_leagues_including_tests(self):
         payload = {
             "sports": [{
                 "leagues": [
@@ -53,11 +61,13 @@ class ESPNProviderTests(unittest.TestCase):
 
         matches = extract_espn_matches(payload)
 
-        self.assertEqual([match["id"] for match in matches], ["9001", "9002"])
+        self.assertEqual([match["id"] for match in matches], ["9001", "9002", "9003"])
         self.assertEqual(matches[0]["status"], "Live")
         self.assertEqual(matches[0]["teams"], ["Alpha", "Beta"])
         self.assertEqual(matches[0]["league_id"], "100")
         self.assertEqual(matches[1]["status"], "Upcoming")
+        self.assertEqual(matches[2]["status"], "Upcoming")
+        self.assertEqual(matches[2]["match_format"], "TEST")
 
     @patch("app.espn_provider.fetch_espn_header")
     def test_matches_endpoint_filters_live(self, mock_header):

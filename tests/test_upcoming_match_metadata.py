@@ -28,9 +28,10 @@ class UpcomingMatchMetadataTests(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["status"], "Completed")
 
-    def test_test_match_prefix_is_not_lost_during_title_cleanup(self):
+    def test_test_match_is_included_and_format_is_preserved(self):
         matches = self.parse("Test India vs Australia")
-        self.assertEqual(matches, [])
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["match_format"], "TEST")
 
     def test_schedule_date_timestamp_is_converted_to_iso_start_time(self):
         timestamp = int(datetime(2026, 12, 20, 8, 15, tzinfo=timezone.utc).timestamp() * 1000)
