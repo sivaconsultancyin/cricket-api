@@ -473,6 +473,25 @@ def _metadata_start_time(metadata):
     return str(value).strip() or None
 
 
+def _teams_from_match_title(title):
+    """Extract two provider-named teams from a conventional 'A vs B' title."""
+    if not title:
+        return []
+    cleaned = re.sub(
+        r"\\s*[-|]\\s*(?:upcoming match|preview|live|innings? break|day\\s*[1-5].*)$",
+        "",
+        str(title),
+        flags=re.I,
+    )
+    found = re.search(r"^\\s*(.+?)\\s+vs\\.?\\s+(.+?)(?:,|$)", cleaned, flags=re.I)
+    if not found:
+        return []
+    teams = [clean_team_name(found.group(1)), clean_team_name(found.group(2))]
+    if any(not team or team.casefold() in {"tbc", "to be confirmed"} for team in teams):
+        return []
+    return teams
+
+
 def _card_team_names(card):
     """Extract both team labels from the match card's dedicated team nodes."""
     names = []
@@ -604,11 +623,18 @@ def extract_live_matches(soup, schedule_mode=False):
                     break
             card = card.parent
 
-        # The all-categories upcoming-series page is itself the provider's
-        # schedule feed. Ancestor text can include unrelated completed/live
-        # cards (or page-level result snippets), so do not let those snippets
-        # reclassify a scheduled fixture. Live/homepage callers retain the
-        # normal per-match status detection above.
+        # Prefer explicit status in this match's own title over unrelated
+        # badges found in a shared ancestor container.
+        title_status = raw_title.lower()
+        if re.search(r"\\b(upcoming match|preview|scheduled)\\b", title_status):
+            status = "Upcoming"
+        elif re.search(r"\\b(innings? break|in progress|live|day\\s*[1-5])\\b", title_status):
+            status = "Live"
+        elif re.search(r"\\b(won|completed|complete|result|drawn|abandoned|no\\s+result|match\\s+over)\\b", title_status):
+            status = "Completed"
+
+        # The all-categories schedule page is authoritative for scheduled
+        # fixtures; unrelated ancestor text must not reclassify those cards.
         if schedule_mode:
             status = "Upcoming"
 
@@ -635,6 +661,10 @@ def extract_live_matches(soup, schedule_mode=False):
                 if len(teams) >= 2:
                     break
                 card = card.parent
+
+        # Parse explicit provider title before trying abbreviated senior-team codes.
+        if len(teams) < 2:
+            teams = _teams_from_match_title(raw_title) or _teams_from_match_title(title)
 
         # Abbreviations are a last resort only for ordinary senior teams.
         if len(teams) < 2 and not re.search(r"\b(women|u19|under.?19|a team|academy)\b", title, re.I):
