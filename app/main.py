@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
@@ -147,17 +148,78 @@ def create_app():
             else:
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
-        # The homepage already contains the live-match listing. Do not make
-        # one extra scorecard request per match: that N+1 pattern caused
-        # Gunicorn workers and Render health checks to time out.
+        # The homepage is the primary live feed. Test matches can disappear
+        # from it when Cricbuzz leaves their schedule card labeled Upcoming
+        # for several days, so reconcile only recent Test candidates from the
+        # all-categories schedule. Bound both candidate count and concurrency
+        # to protect the free Render worker from an unbounded N+1 scrape.
+        from datetime import datetime, timezone, timedelta
         matches = extract_live_matches(soup)
+        by_id = {}
+        for item in matches:
+            try:
+                if str(item.get('status', '')).strip().lower() == 'live':
+                    by_id[int(item['id'])] = item
+            except (KeyError, TypeError, ValueError):
+                continue
 
-        # Keep this discovery endpoint lightweight. Scorecards are fetched
-        # through /matches/<id>/live; enriching several matches here made the
-        # fixture poll wait on multiple upstream requests and caused 502s.
+        schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
+        schedule_soup, schedule_error = fetch_page(schedule_url)
+        if schedule_soup is None:
+            logger.warning("Could not reconcile long-running Test matches: %s", schedule_error)
+        else:
+            schedule_matches = extract_live_matches(schedule_soup, schedule_mode=True)
+            now = datetime.now(timezone.utc)
+            candidates = []
+            for item in schedule_matches:
+                fmt = str(item.get("match_format") or "").strip().upper()
+                if fmt not in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}:
+                    continue
+                try:
+                    started = datetime.fromisoformat(str(item.get("start_time")).replace("Z", "+00:00"))
+                    if started.tzinfo is None:
+                        started = started.replace(tzinfo=timezone.utc)
+                    match_id = int(item["id"])
+                except (TypeError, ValueError, KeyError):
+                    continue
+                if now - timedelta(days=5) <= started <= now and match_id not in by_id:
+                    candidates.append(item)
+            # At most six targeted Test lookups, with no more than three
+            # concurrent upstream requests.
+            def inspect_test(item):
+                return item, fetch_match_detail(int(item["id"]))
+            if candidates:
+                with ThreadPoolExecutor(max_workers=3) as executor:
+                    futures = [executor.submit(inspect_test, item) for item in candidates[:6]]
+                    for future in as_completed(futures):
+                        try:
+                            item, (detail_soup, detail, detail_error) = future.result()
+                            if detail_soup is None or not detail:
+                                continue
+                            status = str(detail.get("status") or "").strip().lower()
+                            completed = bool(re.search(
+                                r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", status
+                            ))
+                            live = bool(
+                                detail.get("scorecard_available")
+                                or detail.get("current_score")
+                                or re.search(r"\b(live|in progress|innings break|day.?[1-5])\b", status)
+                            )
+                            if completed or not live:
+                                continue
+                            match_id = int(item["id"])
+                            by_id[match_id] = {
+                                **item,
+                                "title": detail.get("title") or item.get("title") or "",
+                                "teams": detail.get("teams") or item.get("teams") or [],
+                                "status": "live",
+                                "start_time": item.get("start_time") or detail.get("start_time"),
+                            }
+                        except Exception:
+                            logger.exception("Long-running Test reconciliation failed")
 
         clean_matches = []
-        for m in matches:
+        for m in by_id.values():
             # Only return matches explicitly identified as currently in play.
             if str(m.get('status', '')).strip().lower() != 'live':
                 continue
@@ -225,10 +287,70 @@ def create_app():
             status_counts[status] = status_counts.get(status, 0) + 1
         logger.info("Upcoming schedule parsed %s unique matches; status distribution=%s", len(matches), status_counts)
 
-        scheduled = [
-            m for m in matches
-            if str(m.get('status', '')).strip().lower() == 'upcoming'
-        ]
+        # A schedule page can contain stale result cards and incomplete links.
+        # Publish only verifiable future fixtures: a real date/time, two teams,
+        # and no result wording. This prevents historical "Won" cards and
+        # title-only links from being mislabeled as Upcoming.
+        from datetime import datetime, timezone, timedelta
+        now = datetime.now(timezone.utc)
+        result_words = re.compile(
+            r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
+            re.IGNORECASE
+        )
+        scheduled = []
+        rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
+        for match in matches:
+            if str(match.get('status', '')).strip().lower() != 'upcoming':
+                rejected["not_upcoming"] += 1
+                continue
+            teams = match.get('teams') or []
+            if len(teams) < 2 or not all(str(team).strip() for team in teams[:2]):
+                rejected["missing_teams"] += 1
+                continue
+            start_time = match.get('start_time')
+            try:
+                parsed_start = datetime.fromisoformat(str(start_time).replace('Z', '+00:00'))
+                if parsed_start.tzinfo is None:
+                    parsed_start = parsed_start.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                rejected["missing_datetime"] += 1
+                continue
+            is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}
+            if parsed_start <= now:
+                # A Test can remain in progress for up to five days. Never
+                # discard it solely because its scheduled start is in the past:
+                # consult the authoritative match-centre before classifying it.
+                if is_test and parsed_start >= now - timedelta(days=5):
+                    try:
+                        detail_soup, detail, detail_error = fetch_match_detail(int(match["id"]))
+                    except Exception:
+                        logger.exception("Test match status lookup failed for %s", match.get("id"))
+                        detail, detail_error = None, "lookup_error"
+                    detail_status = str((detail or {}).get("status") or "").strip().lower()
+                    completed = bool(re.search(r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", detail_status))
+                    live_evidence = bool(
+                        (detail or {}).get("scorecard_available")
+                        or (detail or {}).get("current_score")
+                        or re.search(r"\b(live|in progress|innings break|day.?[1-5])\b", detail_status)
+                    )
+                    if completed:
+                        rejected["completed_test"] = rejected.get("completed_test", 0) + 1
+                    elif live_evidence:
+                        rejected["live_test"] = rejected.get("live_test", 0) + 1
+                    else:
+                        # Unknown/failed detail must not be mislabeled Upcoming.
+                        rejected["unverified_test"] = rejected.get("unverified_test", 0) + 1
+                    continue
+                rejected["not_upcoming"] += 1
+                continue
+            if result_words.search(str(match.get('title') or '')):
+                rejected["result_title"] += 1
+                continue
+            scheduled.append(match)
+        logger.info(
+            "Upcoming fixture validation kept=%s rejected=%s",
+            len(scheduled), rejected
+        )
         total = len(scheduled)
         total_pages = (total + per_page - 1) // per_page
         start_index = (page - 1) * per_page
