@@ -552,7 +552,8 @@ def extract_live_matches(soup):
                     break
                 live_badge = card.find(class_=re.compile(r"cb-text-live|live", re.I))
                 if live_badge or re.search(r"\b(live|innings\s+break|in\s+progress)\b", normalized):
-                    status = "Live"
+                    if status != "Completed":
+                        status = "Live"
                     break
             card = card.parent
 
