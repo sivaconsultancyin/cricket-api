@@ -36,6 +36,37 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             "https://www.cricbuzz.com/cricket-schedule/upcoming-series/all",
         )
 
+    @patch("app.main.extract_live_matches")
+    @patch("app.main.fetch_page")
+    def test_falls_back_to_mobile_all_schedule_when_desktop_has_no_cards(
+        self, fetch_page, extract_live_matches
+    ):
+        desktop_soup = object()
+        mobile_soup = object()
+        fixture = {
+            "id": 151228,
+            "teams": ["Australia", "New Zealand"],
+            "title": "Australia vs New Zealand, 2nd Test",
+            "status": "upcoming",
+            "match_format": "TEST",
+            "start_time": "2026-12-21T00:30:00+00:00",
+        }
+        fetch_page.side_effect = [(desktop_soup, None), (mobile_soup, None)]
+        extract_live_matches.side_effect = [[], [fixture]]
+
+        response = self.client.get("/upcoming-matches?page=1&per_page=50")
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["data"]["matches"][0]["id"], 151228)
+        self.assertEqual(payload["data"]["matches"][0]["match_format"], "TEST")
+        self.assertEqual(payload["data"]["pagination"]["total"], 1)
+        self.assertEqual(fetch_page.call_count, 2)
+        self.assertEqual(
+            fetch_page.call_args_list[1].args[0],
+            "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
