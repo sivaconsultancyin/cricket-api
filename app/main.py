@@ -127,6 +127,7 @@ def cache_ttl(seconds=Config.CACHE_TTL):
     def decorator(func):
         cache = {}
         cache_lock = Lock()
+        inflight = {}
         @wraps(func)
         def wrapper(*args, **kwargs):
             # Include query parameters in cache identity. Without this,
@@ -136,24 +137,37 @@ def cache_ttl(seconds=Config.CACHE_TTL):
             except RuntimeError:
                 query_key = ""
             key = str(args) + str(kwargs) + query_key
-            # Serialize cache misses: concurrent polls share the first scrape
-            # instead of launching duplicate Cricbuzz requests.
             with cache_lock:
                 cached = cache.get(key)
                 if cached and time.time() - cached[1] < seconds:
                     return cached[0]
+                flight_lock = inflight.setdefault(key, Lock())
 
-            # Never hold the cache mutex while scraping: concurrent requests
-            # must not occupy every Gunicorn thread and starve /health.
-            result = func(*args, **kwargs)
-            response = result[0] if isinstance(result, tuple) and result else result
-            status_code = getattr(response, "status_code", None)
-            if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
-                status_code = result[1]
-            if status_code is None or status_code < 500:
+            # Single-flight refresh without blocking other Gunicorn threads.
+            # Concurrent callers get a recent stale response, or a quick 503
+            # when no prior response exists, leaving /health free to respond.
+            if not flight_lock.acquire(blocking=False):
+                if cached and time.time() - cached[1] < max(seconds * 4, 60):
+                    return cached[0]
+                return error_response(503, 'REFRESH_IN_PROGRESS', 'Data refresh is in progress')
+
+            try:
                 with cache_lock:
-                    cache[key] = (result, time.time())
-            return result
+                    cached = cache.get(key)
+                    if cached and time.time() - cached[1] < seconds:
+                        return cached[0]
+
+                result = func(*args, **kwargs)
+                response = result[0] if isinstance(result, tuple) and result else result
+                status_code = getattr(response, "status_code", None)
+                if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
+                    status_code = result[1]
+                if status_code is None or status_code < 500:
+                    with cache_lock:
+                        cache[key] = (result, time.time())
+                return result
+            finally:
+                flight_lock.release()
         return wrapper
     return decorator
 
