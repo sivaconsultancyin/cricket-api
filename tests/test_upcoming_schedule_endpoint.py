@@ -74,12 +74,15 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
             {"id": 203, "teams": ["India", "Sri Lanka"], "title": "India vs Sri Lanka, Test",
              "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+            {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
+             "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": "2026-12-19T08:00:00+00:00"},
         ]
         fetch_match_detail.side_effect = [
             (object(), {"status": "Day 2: South Africa batting", "scorecard_available": True,
                         "current_score": {"runs": 100}}, None),
             (object(), {"status": "Match drawn", "scorecard_available": False}, None),
             (None, None, "timeout"),
+            (object(), {"status": "Day 3", "scorecard_available": True}, None),
         ]
 
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
@@ -88,7 +91,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         # Live, completed and unverifiable Tests must never be mislabeled Upcoming.
         self.assertEqual(payload["matches"], [])
-        self.assertEqual(fetch_match_detail.call_count, 3)
+        self.assertEqual(fetch_match_detail.call_count, 4)
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
