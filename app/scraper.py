@@ -470,14 +470,21 @@ def is_test_match(title, metadata=None):
 
 
 def extract_match_format(title, metadata=None):
-    """Return a normalized limited-overs format when the source exposes it."""
+    """Return the source format, including multi-day and limited-overs cricket."""
     if isinstance(metadata, dict):
         for key in ("matchFormat", "format", "matchType"):
             value = metadata.get(key)
             if isinstance(value, str) and value.strip():
                 normalized = value.strip().upper()
-                if "TEST" not in normalized and "FIRST" not in normalized:
-                    return normalized
+                if "TEST" in normalized:
+                    return "TEST"
+                if "FIRST" in normalized or "FOUR DAY" in normalized:
+                    return "FIRST_CLASS"
+                return normalized
+    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", title or "", flags=re.I):
+        return "TEST"
+    if re.search(r"\b(first[- ]class|four[- ]day)\b", title or "", flags=re.I):
+        return "FIRST_CLASS"
     match = re.search(r"\b(T20I|T20|ODI|OD)\b", title or "", flags=re.I)
     if match:
         value = match.group(1).upper()
@@ -490,7 +497,7 @@ def extract_match_format(title, metadata=None):
 
 
 def extract_live_matches(soup):
-    """Extract only live non-Test match cards and enrich them from embedded metadata."""
+    """Extract match cards across all available cricket formats."""
     matches = []
     all_links = soup.find_all("a", href=True)
     logger.debug("Found %s total links on the page", len(all_links))
@@ -570,12 +577,6 @@ def extract_live_matches(soup):
             if context_text and len(context_text) <= 700:
                 format_context.append(context_text)
             format_card = format_card.parent
-        # The homepage anchor may omit the format; inspect structured metadata
-        # and nearby card text before exposing the fixture to clients.
-        if is_test_match(" ".join(format_context), metadata):
-            logger.debug("Skipping Test/first-class match %s: %s", match_id, title)
-            continue
-
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
         team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
         teams = [name for name in (team1, team2) if name]

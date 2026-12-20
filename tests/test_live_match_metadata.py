@@ -95,5 +95,47 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["title"], "India A Women England A Women")
 
 
+    def test_test_match_is_included_and_format_is_preserved(self):
+        payload = {
+            "matchInfo": {
+                "matchId": 98765,
+                "team1": {"teamName": "Limpopo"},
+                "team2": {"teamName": "Mpumalanga Rhinos"},
+                "matchFormat": "TEST",
+                "state": "In Progress",
+            }
+        }
+        html = f"""
+        <script type="application/json">{json.dumps(payload)}</script>
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/98765/test-match">Only unofficial Test</a>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["status"], "Live")
+        self.assertEqual(matches[0]["match_format"], "TEST")
+
+    def test_first_class_match_is_included_and_format_is_preserved(self):
+        payload = {
+            "matchInfo": {
+                "matchId": 98766,
+                "team1": {"teamName": "Team A"},
+                "team2": {"teamName": "Team B"},
+                "matchFormat": "FIRST CLASS",
+                "state": "In Progress",
+            }
+        }
+        html = f"""
+        <script type="application/json">{json.dumps(payload)}</script>
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/98766/first-class">Team A vs Team B</a>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["match_format"], "FIRST_CLASS")
+
+
 if __name__ == "__main__":
     unittest.main()

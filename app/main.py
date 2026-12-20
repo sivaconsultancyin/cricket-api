@@ -14,7 +14,6 @@ from .scraper import (
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
-    is_test_match,
     clean_team_name
 )
 
@@ -185,12 +184,6 @@ def create_app():
 
         clean_matches = []
         for m in matches:
-            # Apply format filtering again after detail enrichment: Cricbuzz
-            # homepage cards can omit the format, while the scorecard title
-            # contains the definitive "Only unofficial Test" description.
-            if is_test_match(m.get('title', '')):
-                logger.info("Excluding Test/first-class match %s after enrichment: %s", m.get('id'), m.get('title'))
-                continue
             # Only return matches explicitly identified as currently in play.
             if str(m.get('status', '')).strip().lower() != 'live':
                 continue
@@ -200,6 +193,7 @@ def create_app():
                     'teams': m.get('teams', [])[:2],
                     'title': m['title'],
                     'status': 'Live',
+                    'match_format': m.get('match_format'),
                     'start_time': m.get('start_time')
                 })
             except (KeyError, TypeError, ValueError) as exc:
@@ -212,7 +206,7 @@ def create_app():
     @app.route('/upcoming-matches', methods=['GET'])
     @cache_ttl(60)
     def upcoming_matches():
-        """Return scheduled non-Test matches for the worldwide fixtures view."""
+        """Return scheduled fixtures across all available cricket formats."""
         soup, error = fetch_page(f"{Config.CRICBUZZ_URL}/")
         if soup is None:
             if error == "timeout":
@@ -236,7 +230,6 @@ def create_app():
         scheduled = [
             m for m in matches
             if str(m.get('status', '')).strip().lower() == 'upcoming'
-            and not is_test_match(m.get('title', ''))
         ]
         total = len(scheduled)
         total_pages = (total + per_page - 1) // per_page
@@ -272,8 +265,6 @@ def create_app():
         for match in page_matches:
             detail = details_by_id.get(int(match['id']))
             title = (detail or {}).get('title') or match.get('title') or ''
-            if is_test_match(title):
-                continue
             teams = match.get('teams') or []
             if len(teams) < 2 and detail and len(detail.get('teams') or []) >= 2:
                 teams = detail['teams'][:2]
@@ -291,7 +282,7 @@ def create_app():
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)
-        logger.info("Returning %s upcoming non-Test matches (page %s/%s)", len(result), page, total_pages)
+        logger.info("Returning %s upcoming matches across all formats (page %s/%s)", len(result), page, total_pages)
         return success_response({
             'matches': result,
             'pagination': {
