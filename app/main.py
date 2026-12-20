@@ -20,29 +20,61 @@ from .scraper import (
 )
 
 def fetch_match_detail(match_id, include_start_time=False):
-    """Prefer Cricbuzz match-centre JSON; fall back to HTML only when needed."""
+    """Prefer Cricbuzz JSON and enrich missing player rows from match-centre HTML.
+
+    Cricbuzz's scorecard JSON can contain the innings total while omitting the
+    batsmen/bowler tables. Returning that partial response immediately made the
+    legacy /score and /score/live endpoints report Data Not Found for player
+    names and figures even though the HTML scorecard still exposed them.
+    """
     json_data, json_error = fetch_cricbuzz_match_json(match_id)
     if json_data and json_data.get("title"):
-        # The scorecard JSON often has teams/status but omits the scheduled
-        # start time. Fetch one match-centre HTML page to fill that field from
-        # Cricbuzz's explicit "Match starts at ... GMT" text.
-        if include_start_time and not json_data.get("start_time"):
+        needs_player_enrichment = (
+            not json_data.get("batting") or not json_data.get("bowling")
+        )
+        needs_start_time = include_start_time and not json_data.get("start_time")
+        needs_teams = len(json_data.get("teams") or []) < 2
+        html_soup = None
+        html_error = None
+
+        # Only make the extra provider request when JSON is incomplete. Reuse
+        # the same HTML response for player stats, teams, and scheduled time.
+        if needs_player_enrichment or needs_start_time or needs_teams:
             html_soup, html_error = fetch_page(
-                f"{Config.CRICBUZZ_URL}/live-cricket-scores/{match_id}"
+                f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
             )
-            if html_soup is not None:
+        if html_soup is not None:
+            html_data = extract_match_data(html_soup)
+            if not json_data.get("batting") and html_data.get("batting"):
+                json_data["batting"] = html_data["batting"]
+            if not json_data.get("bowling") and html_data.get("bowling"):
+                json_data["bowling"] = html_data["bowling"]
+            if not json_data.get("current_score") and html_data.get("current_score"):
+                json_data["current_score"] = html_data["current_score"]
+            if json_data.get("run_rate") is None and html_data.get("run_rate") is not None:
+                json_data["run_rate"] = html_data["run_rate"]
+            if needs_teams and len(html_data.get("teams") or []) >= 2:
+                json_data["teams"] = html_data["teams"][:2]
+            if needs_start_time:
                 html_start = extract_start_time_from_match_page(html_soup)
                 if html_start:
                     json_data["start_time"] = html_start
-                if len(json_data.get("teams") or []) < 2:
-                    html_data = extract_match_data(html_soup)
-                    if len(html_data.get("teams") or []) >= 2:
-                        json_data["teams"] = html_data["teams"][:2]
-            elif html_error:
-                logger.debug("Match %s HTML start-time enrichment unavailable: %s", match_id, html_error)
 
-        # Preserve the existing route contract while the normalized data comes
-        # from JSON. A tiny soup object is sufficient for callers that check None.
+            if needs_player_enrichment:
+                logger.info(
+                    "Match %s player stats enrichment: batting=%s bowling=%s",
+                    match_id,
+                    len(json_data.get("batting") or []),
+                    len(json_data.get("bowling") or []),
+                )
+        elif html_error:
+            logger.debug(
+                "Match %s HTML scorecard enrichment unavailable: %s",
+                match_id, html_error
+            )
+
+        # Preserve the existing route contract while normalized data comes
+        # from JSON plus any missing HTML scorecard fields.
         from bs4 import BeautifulSoup
         return BeautifulSoup("<html></html>", "lxml"), json_data, None
 
