@@ -266,11 +266,11 @@ def create_app():
                         logger.exception("Test match status lookup failed for %s", match.get("id"))
                         detail, detail_error = None, "lookup_error"
                     detail_status = str((detail or {}).get("status") or "").strip().lower()
-                    completed = bool(re.search(r"\\b(complete|completed|result|won|drawn|abandoned|no result)\\b", detail_status))
+                    completed = bool(re.search(r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", detail_status))
                     live_evidence = bool(
                         (detail or {}).get("scorecard_available")
                         or (detail or {}).get("current_score")
-                        or re.search(r"\\b(live|in progress|innings break|day.?[1-5])\\b", detail_status)
+                        or re.search(r"\b(live|in progress|innings break|day.?[1-5])\b", detail_status)
                     )
                     if completed:
                         rejected["completed_test"] = rejected.get("completed_test", 0) + 1
