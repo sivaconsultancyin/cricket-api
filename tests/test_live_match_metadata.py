@@ -157,5 +157,29 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["match_format"], "FIRST_CLASS")
 
 
+    def test_extracts_teams_from_provider_match_title_when_card_nodes_are_missing(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/178387/test">Nepal vs Kuwait, 27th Match - Upcoming Match</a>
+          <span class="cb-text-live">Live</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["teams"], ["Nepal", "Kuwait"])
+        self.assertEqual(matches[0]["status"], "Upcoming")
+
+    def test_explicit_upcoming_title_wins_over_unrelated_live_badge(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/178391/test">Canada vs Uganda, 28th Match - Preview</a>
+          <span class="cb-text-live">Live</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(matches[0]["status"], "Upcoming")
+        self.assertEqual(matches[0]["teams"], ["Canada", "Uganda"])
+
+
 if __name__ == "__main__":
     unittest.main()
