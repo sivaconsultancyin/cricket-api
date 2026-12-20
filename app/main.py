@@ -198,12 +198,12 @@ def create_app():
                                 continue
                             status = str(detail.get("status") or "").strip().lower()
                             completed = bool(re.search(
-                                r"\b(complete|completed|result|won|drawn|abandoned|no result)\\b", status
+                                r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", status
                             ))
                             live = bool(
                                 detail.get("scorecard_available")
                                 or detail.get("current_score")
-                                or re.search(r"\b(live|in progress|innings break|day.?[1-5])\\b", status)
+                                or re.search(r"\b(live|in progress|innings break|day.?[1-5])\b", status)
                             )
                             if completed or not live:
                                 continue
