@@ -121,10 +121,10 @@ class ProviderResilienceTests(unittest.TestCase):
     @patch.object(scraper.requests, "get")
     def test_fetch_page_caps_unique_redirect_hops(self, mock_get):
         redirects = []
-        for host in ("www.cricbuzz.com", "m.cricbuzz.com", "www.cricbuzz.com", "m.cricbuzz.com"):
+        for index, host in enumerate(("www.cricbuzz.com", "m.cricbuzz.com", "www.cricbuzz.com", "m.cricbuzz.com")):
             response = requests.Response()
             response.status_code = 302
-            response.headers["Location"] = f"https://{host}/next"
+            response.headers["Location"] = f"https://{host}/next/{index}"
             redirects.append(response)
         mock_get.side_effect = redirects
 
