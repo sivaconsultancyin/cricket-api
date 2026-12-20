@@ -154,7 +154,11 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             "title": "India vs Sri Lanka, Test", "status": "upcoming",
             "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
         }
-        extract_live_matches.side_effect = [[live_homepage], [test_live, test_done, test_unknown]]
+        first_class_live = {
+            "id": 204, "teams": ["A", "B"], "title": "A vs B, First Class", "status": "upcoming",
+            "match_format": "FIRST_CLASS", "start_time": "2026-12-19T08:00:00+00:00",
+        }
+        extract_live_matches.side_effect = [[live_homepage], [test_live, test_done, test_unknown, first_class_live]]
 
         def detail(match_id):
             if match_id == 201:
