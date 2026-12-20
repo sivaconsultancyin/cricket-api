@@ -2,6 +2,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
+from threading import Lock
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from markupsafe import escape
@@ -62,21 +63,24 @@ logger = logging.getLogger(__name__)
 def cache_ttl(seconds=Config.CACHE_TTL):
     def decorator(func):
         cache = {}
+        cache_lock = Lock()
         @wraps(func)
         def wrapper(*args, **kwargs):
             key = str(args) + str(kwargs)
-            if key in cache:
-                result, timestamp = cache[key]
-                if time.time() - timestamp < seconds:
-                    return result
-            result = func(*args, **kwargs)
-            # Do not cache server errors: a transient provider failure must not
-            # keep returning stale 5xx responses for the entire cache window.
-            response = result[0] if isinstance(result, tuple) and result else result
-            status_code = getattr(response, "status_code", None)
-            if status_code is None or status_code < 500:
-                cache[key] = (result, time.time())
-            return result
+            # Serialize cache misses: concurrent polls share the first scrape
+            # instead of launching duplicate Cricbuzz requests.
+            with cache_lock:
+                if key in cache:
+                    result, timestamp = cache[key]
+                    if time.time() - timestamp < seconds:
+                        return result
+                result = func(*args, **kwargs)
+                # Never cache server errors; transient failures must be retried.
+                response = result[0] if isinstance(result, tuple) and result else result
+                status_code = getattr(response, "status_code", None)
+                if status_code is None or status_code < 500:
+                    cache[key] = (result, time.time())
+                return result
         return wrapper
     return decorator
 
@@ -122,6 +126,7 @@ def create_app():
         })
 
     @app.route('/live-matches', methods=['GET'])
+    @cache_ttl(3)
     def live_matches():
         """Return all currently live matches with start times."""
         url = f"{Config.CRICBUZZ_URL}/"
@@ -139,48 +144,9 @@ def create_app():
         # Gunicorn workers and Render health checks to time out.
         matches = extract_live_matches(soup)
 
-        # Homepage cards sometimes omit team names and scheduled time. Enrich
-        # only incomplete live entries from their scorecard pages, concurrently
-        # and with a small cap so the old N+1 timeout problem cannot return.
-        incomplete = [
-            m for m in matches
-            if str(m.get('status', '')).strip().lower() == 'live'
-            and (len(m.get('teams') or []) < 2 or not m.get('start_time'))
-        ][:6]
-
-        def enrich_incomplete_match(match):
-            match_id = int(match['id'])
-            detail_soup, detail, detail_error = fetch_match_detail(match_id)
-            if detail_soup is None:
-                logger.warning(
-                    "Metadata enrichment failed for match %s across Cricbuzz URL variants: %s",
-                    match_id, detail_error
-                )
-                return match_id, None
-            return match_id, detail
-
-        if incomplete:
-            with ThreadPoolExecutor(max_workers=3) as executor:
-                futures = [executor.submit(enrich_incomplete_match, m) for m in incomplete]
-                details_by_id = {}
-                for future in as_completed(futures):
-                    try:
-                        match_id, detail = future.result()
-                        if detail:
-                            details_by_id[match_id] = detail
-                    except Exception:
-                        logger.exception("Unexpected live match metadata enrichment error")
-
-            for match in matches:
-                detail = details_by_id.get(int(match['id']))
-                if not detail:
-                    continue
-                if len(match.get('teams') or []) < 2 and len(detail.get('teams') or []) >= 2:
-                    match['teams'] = detail['teams'][:2]
-                if not match.get('start_time') and detail.get('start_time'):
-                    match['start_time'] = detail['start_time']
-                if detail.get('title'):
-                    match['title'] = detail['title']
+        # Keep this discovery endpoint lightweight. Scorecards are fetched
+        # through /matches/<id>/live; enriching several matches here made the
+        # fixture poll wait on multiple upstream requests and caused 502s.
 
         clean_matches = []
         for m in matches:
