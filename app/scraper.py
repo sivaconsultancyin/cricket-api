@@ -740,24 +740,42 @@ def clean_team_name(name):
 # Start time extraction from match page (for enrichment)
 # ----------------------------------------------------------------------
 def extract_start_time_from_match_page(soup):
-    """Extract start time from the match scorecard page."""
-    # Look for Date & Time in the info section
+    """Extract a provider-published match start time from match-centre HTML."""
+    # Cricbuzz match pages expose strings such as
+    # "Match starts at Dec 21, 03:15 GMT" (UTC, with no year).
+    page_text = soup.get_text(" ", strip=True)
+    starts = re.search(
+        r"Match\\s+starts\\s+at\\s+([A-Za-z]{3,9})\\s+(\\d{1,2}),\\s*(\\d{1,2}:\\d{2})\\s*(GMT|UTC)",
+        page_text,
+        re.I,
+    )
+    if starts:
+        now = datetime.now(timezone.utc)
+        month_text, day_text, clock_text = starts.group(1), starts.group(2), starts.group(3)
+        for year in (now.year - 1, now.year, now.year + 1):
+            try:
+                candidate = datetime.strptime(
+                    f"{year} {month_text[:3]} {int(day_text)} {clock_text}",
+                    "%Y %b %d %H:%M",
+                ).replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if abs((candidate - now).total_seconds()) <= 183 * 86400:
+                return candidate.isoformat()
+        return None
+
+    # Older match pages sometimes expose a local-time label instead.
     info_items = soup.find_all('div', class_='cb-col')
     for item in info_items:
-        text = item.get_text()
+        text = item.get_text(" ", strip=True)
         if 'Date & Time' in text or 'Start Time' in text:
-            # Extract the time part
-            time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)
+            time_match = re.search(r'(\\d{1,2}:\\d{2}\\s*(?:AM|PM).*?LOCAL)', text, re.I)
             if time_match:
                 return time_match.group(1)
-    
-    # Fallback: look for time pattern
-    time_pattern = re.compile(r'\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL', re.I)
+
+    time_pattern = re.compile(r'\\d{1,2}:\\d{2}\\s*(?:AM|PM).*?LOCAL', re.I)
     time_elem = soup.find(string=time_pattern)
-    if time_elem:
-        return time_elem.strip()
-    
-    return None
+    return time_elem.strip() if time_elem else None
 
 # ----------------------------------------------------------------------
 # Scorecard data extraction (unchanged)
