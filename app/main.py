@@ -78,6 +78,8 @@ def cache_ttl(seconds=Config.CACHE_TTL):
                 # Never cache server errors; transient failures must be retried.
                 response = result[0] if isinstance(result, tuple) and result else result
                 status_code = getattr(response, "status_code", None)
+                if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
+                    status_code = result[1]
                 if status_code is None or status_code < 500:
                     cache[key] = (result, time.time())
                 return result
