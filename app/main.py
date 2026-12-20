@@ -60,6 +60,68 @@ def fetch_match_detail(match_id):
 setup_logging()
 logger = logging.getLogger(__name__)
 
+# Shared schedule snapshot: live and upcoming endpoints consume the same
+# provider response instead of independently scraping Cricbuzz on every poll.
+_schedule_cache = {"expires_at": 0.0, "soup": None, "matches": None, "error": None}
+_schedule_cache_lock = Lock()
+
+
+def clear_schedule_cache():
+    """Clear the process-local schedule snapshot (also used by unit tests)."""
+    with _schedule_cache_lock:
+        _schedule_cache.update(expires_at=0.0, soup=None, matches=None, error=None)
+
+
+def get_schedule_snapshot():
+    """Return a bounded, short-lived all-format schedule snapshot."""
+    if _schedule_cache["expires_at"] > time.monotonic():
+        return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []),
+                _schedule_cache["error"])
+
+    # Never make health checks wait behind an upstream refresh. If another
+    # request is refreshing, serve a stale snapshot or fail this data request
+    # quickly while the refresh continues.
+    if not _schedule_cache_lock.acquire(blocking=False):
+        if _schedule_cache["soup"] is not None:
+            return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []), None)
+        return None, [], "refresh_in_progress"
+    try:
+        if _schedule_cache["expires_at"] > time.monotonic():
+            return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []),
+                    _schedule_cache["error"])
+
+        schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
+        soup, error = fetch_page(schedule_url)
+        matches = extract_live_matches(soup, schedule_mode=True) if soup is not None else []
+
+        # Cricbuzz may serve an empty desktop schedule to automated clients or
+        # redirect the desktop host into a loop. Try the mobile host once.
+        if not matches:
+            mobile_url = "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all"
+            mobile_soup, mobile_error = fetch_page(mobile_url)
+            if mobile_soup is not None:
+                mobile_matches = extract_live_matches(mobile_soup, schedule_mode=True)
+                if mobile_matches:
+                    soup, matches, error = mobile_soup, mobile_matches, None
+            elif soup is None:
+                error = mobile_error or error
+            else:
+                logger.warning("Mobile Cricbuzz schedule fallback failed: %s", mobile_error)
+
+        if soup is not None:
+            _schedule_cache.update(
+                expires_at=time.monotonic() + 45.0,
+                soup=soup,
+                matches=list(matches),
+                error=None,
+            )
+        else:
+            logger.warning("Cricbuzz schedule fetch failed: %s", error)
+        return soup, matches, error
+    finally:
+        _schedule_cache_lock.release()
+
+
 # Simple in-memory cache
 def cache_ttl(seconds=Config.CACHE_TTL):
     def decorator(func):
@@ -77,19 +139,21 @@ def cache_ttl(seconds=Config.CACHE_TTL):
             # Serialize cache misses: concurrent polls share the first scrape
             # instead of launching duplicate Cricbuzz requests.
             with cache_lock:
-                if key in cache:
-                    result, timestamp = cache[key]
-                    if time.time() - timestamp < seconds:
-                        return result
-                result = func(*args, **kwargs)
-                # Never cache server errors; transient failures must be retried.
-                response = result[0] if isinstance(result, tuple) and result else result
-                status_code = getattr(response, "status_code", None)
-                if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
-                    status_code = result[1]
-                if status_code is None or status_code < 500:
+                cached = cache.get(key)
+                if cached and time.time() - cached[1] < seconds:
+                    return cached[0]
+
+            # Never hold the cache mutex while scraping: concurrent requests
+            # must not occupy every Gunicorn thread and starve /health.
+            result = func(*args, **kwargs)
+            response = result[0] if isinstance(result, tuple) and result else result
+            status_code = getattr(response, "status_code", None)
+            if isinstance(result, tuple) and len(result) > 1 and isinstance(result[1], int):
+                status_code = result[1]
+            if status_code is None or status_code < 500:
+                with cache_lock:
                     cache[key] = (result, time.time())
-                return result
+            return result
         return wrapper
     return decorator
 
@@ -163,12 +227,10 @@ def create_app():
             except (KeyError, TypeError, ValueError):
                 continue
 
-        schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
-        schedule_soup, schedule_error = fetch_page(schedule_url)
+        schedule_soup, schedule_matches, schedule_error = get_schedule_snapshot()
         if schedule_soup is None:
             logger.warning("Could not reconcile long-running Test matches: %s", schedule_error)
         else:
-            schedule_matches = extract_live_matches(schedule_soup, schedule_mode=True)
             now = datetime.now(timezone.utc)
             candidates = []
             for item in schedule_matches:
@@ -246,22 +308,9 @@ def create_app():
         # The homepage only contains a small "current matches" carousel. It
         # omits future fixtures (including dates later in the current month).
         # Use Cricbuzz's all-categories schedule page as the source of truth.
-        schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
-        soup, error = fetch_page(schedule_url)
-        matches = extract_live_matches(soup, schedule_mode=True) if soup is not None else []
-
-        # Cricbuzz sometimes serves a different/empty desktop schedule payload
-        # to automated clients. Retry the same all-categories schedule on its
-        # mobile host before returning an empty list; never synthesize fixtures.
-        if not matches:
-            mobile_url = "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all"
-            mobile_soup, mobile_error = fetch_page(mobile_url)
-            if mobile_soup is not None:
-                mobile_matches = extract_live_matches(mobile_soup, schedule_mode=True)
-                if mobile_matches:
-                    soup, matches, error = mobile_soup, mobile_matches, None
-            elif soup is None:
-                error = mobile_error or error
+        # Reuse the same provider snapshot as the live feed. This prevents
+        # multiple app polls from creating parallel schedule scrapes.
+        soup, matches, error = get_schedule_snapshot()
 
         if soup is None:
             if error == "timeout":

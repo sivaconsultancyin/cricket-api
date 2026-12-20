@@ -1,6 +1,7 @@
 import re
 import json
 from datetime import datetime, timezone
+from urllib.parse import urljoin, urlparse
 import random
 import time
 import requests
@@ -14,28 +15,65 @@ def get_random_agent():
     return random.choice(Config.USER_AGENTS)
 
 def fetch_page(url):
+    """Fetch one Cricbuzz HTML page with bounded, same-site redirects.
+
+    requests follows redirects by default and can spend many hops in a
+    provider redirect loop. Follow at most three unique HTTPS Cricbuzz URLs.
+    """
     headers = {
         'User-Agent': get_random_agent(),
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
         'Accept-Language': 'en-US,en;q=0.5',
         'Cache-Control': 'no-cache'
     }
+    current_url = url
+    visited = set()
     try:
-        resp = requests.get(url, headers=headers, timeout=Config.HTML_REQUEST_TIMEOUT)
-        resp.raise_for_status()
-        logger.debug(f"Fetched {url}, status {resp.status_code}")
-        return BeautifulSoup(resp.content, 'lxml'), None
+        for hop in range(4):
+            parsed = urlparse(current_url)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme != "https" or not (host == "cricbuzz.com" or host.endswith(".cricbuzz.com")):
+                logger.warning("Blocked non-Cricbuzz or non-HTTPS redirect target: %s", current_url)
+                return None, "redirect_blocked"
+            if current_url in visited:
+                logger.warning("Cricbuzz redirect loop detected for %s", current_url)
+                return None, "redirect_loop"
+            visited.add(current_url)
+
+            resp = requests.get(
+                current_url,
+                headers=headers,
+                timeout=Config.HTML_REQUEST_TIMEOUT,
+                allow_redirects=False,
+            )
+            if resp.is_redirect or resp.is_permanent_redirect:
+                location = resp.headers.get("Location")
+                if not location or hop >= 3:
+                    logger.warning("Cricbuzz redirect limit reached for %s", url)
+                    return None, "redirect_limit"
+                current_url = urljoin(current_url, location)
+                continue
+
+            resp.raise_for_status()
+            logger.debug("Fetched %s, status %s", current_url, resp.status_code)
+            return BeautifulSoup(resp.content, 'lxml'), None
+
+        return None, "redirect_limit"
     except requests.exceptions.Timeout:
-        logger.error(f"Timeout fetching {url}")
+        logger.error("Timeout fetching %s", current_url)
         return None, "timeout"
     except requests.exceptions.ConnectionError:
-        logger.error(f"Connection error fetching {url}")
+        logger.error("Connection error fetching %s", current_url)
         return None, "connection_error"
     except requests.exceptions.HTTPError as e:
-        logger.error(f"HTTP error {e.response.status_code} fetching {url}")
-        return None, f"http_{e.response.status_code}"
+        status = e.response.status_code if e.response is not None else 0
+        logger.error("HTTP error %s fetching %s", status, current_url)
+        return None, f"http_{status}"
+    except requests.exceptions.RequestException as e:
+        logger.error("Request error fetching %s: %s", current_url, e)
+        return None, "request_error"
     except Exception as e:
-        logger.error(f"Unexpected error fetching {url}: {e}")
+        logger.exception("Unexpected error fetching %s: %s", current_url, e)
         return None, "unknown"
 
 

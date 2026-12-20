@@ -1,11 +1,12 @@
 import unittest
 from unittest.mock import patch
 
-from app.main import create_app
+from app.main import create_app, clear_schedule_cache
 
 
 class LiveMatchesEndpointTests(unittest.TestCase):
     def setUp(self):
+        clear_schedule_cache()
         self.app = create_app()
         self.client = self.app.test_client()
 
@@ -51,7 +52,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
 
         self.assertEqual(recovered.status_code, 200)
         # First request fails on the homepage; retry fetches homepage and schedule.
-        self.assertEqual(fetch_page.call_count, 3)
+        self.assertEqual(fetch_page.call_count, 4)
 
 
 if __name__ == "__main__":
