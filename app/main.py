@@ -66,7 +66,13 @@ def cache_ttl(seconds=Config.CACHE_TTL):
         cache_lock = Lock()
         @wraps(func)
         def wrapper(*args, **kwargs):
-            key = str(args) + str(kwargs)
+            # Include query parameters in cache identity. Without this,
+            # /upcoming-matches?page=2 reuses page 1's cached payload.
+            try:
+                query_key = request.full_path
+            except RuntimeError:
+                query_key = ""
+            key = str(args) + str(kwargs) + query_key
             # Serialize cache misses: concurrent polls share the first scrape
             # instead of launching duplicate Cricbuzz requests.
             with cache_lock:
