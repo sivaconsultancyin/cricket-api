@@ -165,6 +165,9 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
                 }, None
             if match_id == 202:
                 return object(), {"title": test_done["title"], "status": "Match drawn"}, None
+            if match_id == 204:
+                return object(), {"title": first_class_live["title"], "teams": first_class_live["teams"],
+                                  "status": "Day 3", "scorecard_available": True}, None
             return object(), {"title": test_unknown["title"], "status": "Unknown"}, None
 
         fetch_match_detail.side_effect = detail
@@ -172,7 +175,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 204})
         test_row = next(row for row in payload["matches"] if row["id"] == 201)
         self.assertEqual(test_row["status"], "Live")
         self.assertEqual(test_row["match_format"], "TEST")
