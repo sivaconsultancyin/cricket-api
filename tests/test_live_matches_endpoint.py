@@ -43,6 +43,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         self.assertEqual(failed.status_code, 503)
 
         fetch_page.side_effect = None
+        fetch_page.return_value = (object(), None)
         with patch("app.main.extract_live_matches", return_value=[]):
             recovered = self.client.get("/live-matches")
 
