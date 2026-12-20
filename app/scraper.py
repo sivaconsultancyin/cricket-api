@@ -185,12 +185,14 @@ def _score_from_miniscore(miniscore, header=None):
 
 
 def _player_rows(raw, kind):
+    """Normalize Cricbuzz scorecard and miniscore player-stat field variants."""
     if isinstance(raw, dict):
         rows = list(raw.values())
     elif isinstance(raw, list):
         rows = raw
     else:
         return []
+
     result = []
     for row in rows:
         if not isinstance(row, dict):
@@ -198,24 +200,26 @@ def _player_rows(raw, kind):
         name = _first(row, "batName", "bowlName", "name", "fullName", "playerName")
         if not name:
             continue
+
         if kind == "batting":
             item = {
                 "name": str(name),
-                "runs": _as_number(_first(row, "runs", "r"), int),
-                "balls": _as_number(_first(row, "balls", "b"), int),
-                "fours": _as_number(_first(row, "fours", "4s"), int),
-                "sixes": _as_number(_first(row, "sixes", "6s"), int),
-                "sr": _as_number(_first(row, "strikeRate", "sr"), float),
+                "runs": _as_number(_first(row, "batRuns", "runs", "r"), int),
+                "balls": _as_number(_first(row, "batBalls", "balls", "b"), int),
+                "fours": _as_number(_first(row, "batFours", "fours", "4s"), int),
+                "sixes": _as_number(_first(row, "batSixes", "sixes", "6s"), int),
+                "sr": _as_number(_first(row, "batStrikeRate", "strikeRate", "sr"), float),
             }
         else:
             item = {
                 "name": str(name),
-                "overs": _as_number(_first(row, "overs", "o"), float),
-                "maidens": _as_number(_first(row, "maidens", "m"), int),
-                "runs": _as_number(_first(row, "runs", "r"), int),
-                "wickets": _as_number(_first(row, "wickets", "wkts", "w"), int),
-                "econ": _as_number(_first(row, "economy", "econ"), float),
+                "overs": _as_number(_first(row, "bowlOvers", "overs", "o"), float),
+                "maidens": _as_number(_first(row, "bowlMaidens", "maidens", "m"), int),
+                "runs": _as_number(_first(row, "bowlRuns", "runs", "r"), int),
+                "wickets": _as_number(_first(row, "bowlWickets", "wickets", "wkts", "w"), int),
+                "econ": _as_number(_first(row, "bowlEconomy", "economy", "econ"), float),
             }
+
         result.append({key: value for key, value in item.items() if value is not None})
     return result
 
@@ -342,17 +346,38 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             if not bowling:
                 bowling = _player_rows(bowl_team.get("bowlersData") or bowl_team.get("bowlers"), "bowling")
 
-    # The compact live payload has current batters/bowler even when full
-    # scorecard has not populated yet.
-    if not batting:
-        batting = _player_rows([
-            mini.get("batsmanStriker") or {},
-            mini.get("batsmanNonStriker") or {},
-        ], "batting")
-    if not bowling:
-        bowling = _player_rows([
-            mini.get("bowlerStriker") or mini.get("bowler") or {},
-        ], "bowling")
+    # Miniscore is the authoritative source for the players currently at
+    # the crease. Put those rows first for legacy clients that consume the
+    # first two batters, then retain the complete scorecard player list.
+    # Merge by player name so current figures replace stale scorecard figures
+    # without dropping fields that are only present in the full scorecard.
+    current_batting = _player_rows([
+        mini.get("batsmanStriker") or mini.get("striker") or {},
+        mini.get("batsmanNonStriker") or mini.get("nonStriker") or {},
+    ], "batting")
+    current_bowling = _player_rows([
+        mini.get("bowlerStriker") or mini.get("bowler") or {},
+        mini.get("bowlerNonStriker") or {},
+    ], "bowling")
+
+    def merge_current_players(current_rows, scorecard_rows):
+        merged = []
+        positions = {}
+        for row in current_rows + scorecard_rows:
+            key = str(row.get("name") or "").strip().casefold()
+            if not key:
+                continue
+            if key in positions:
+                index = positions[key]
+                # Current miniscore values win; scorecard fills missing fields.
+                merged[index] = {**row, **merged[index]}
+            else:
+                positions[key] = len(merged)
+                merged.append(dict(row))
+        return merged
+
+    batting = merge_current_players(current_batting, batting)
+    bowling = merge_current_players(current_bowling, bowling)
 
     scorecard_available = bool(current_score or batting or bowling)
     start_time = _first(
