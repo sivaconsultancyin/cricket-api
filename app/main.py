@@ -394,8 +394,19 @@ def create_app():
                 if parsed_start.tzinfo is None:
                     parsed_start = parsed_start.replace(tzinfo=timezone.utc)
             except (TypeError, ValueError):
-                rejected["missing_datetime"] += 1
-                continue
+                # The schedule page itself supplies an authoritative date
+                # heading even when it omits a kickoff time. Keep future-date
+                # fixtures without fabricating a clock time; same-day entries
+                # still require an exact provider start time for safe status.
+                try:
+                    source_date = datetime.fromisoformat(str(match.get("match_date"))).date()
+                except (TypeError, ValueError):
+                    rejected["missing_datetime"] += 1
+                    continue
+                if source_date <= now.date():
+                    rejected["missing_datetime"] += 1
+                    continue
+                parsed_start = datetime.combine(source_date, datetime.min.time(), tzinfo=timezone.utc)
             is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}
             if parsed_start <= now:
                 # A Test can remain in progress for up to five days. Never
@@ -479,7 +490,7 @@ def create_app():
                     'status': 'Upcoming',
                     'match_format': match.get('match_format'),
                     'start_time': start_time,
-                    'match_date': _match_date_iso(start_time)
+                    'match_date': _match_date_iso(start_time) or match.get('match_date')
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)
