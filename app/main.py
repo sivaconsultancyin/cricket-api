@@ -66,7 +66,13 @@ def cache_ttl(seconds=Config.CACHE_TTL):
         cache_lock = Lock()
         @wraps(func)
         def wrapper(*args, **kwargs):
-            key = str(args) + str(kwargs)
+            # Include query parameters in cache identity. Without this,
+            # /upcoming-matches?page=2 reuses page 1's cached payload.
+            try:
+                query_key = request.full_path
+            except RuntimeError:
+                query_key = ""
+            key = str(args) + str(kwargs) + query_key
             # Serialize cache misses: concurrent polls share the first scrape
             # instead of launching duplicate Cricbuzz requests.
             with cache_lock:
@@ -175,13 +181,17 @@ def create_app():
     @cache_ttl(60)
     def upcoming_matches():
         """Return scheduled fixtures across all available cricket formats."""
-        soup, error = fetch_page(f"{Config.CRICBUZZ_URL}/")
+        # The homepage only contains a small "current matches" carousel. It
+        # omits future fixtures (including dates later in the current month).
+        # Use Cricbuzz's all-categories schedule page as the source of truth.
+        schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
+        soup, error = fetch_page(schedule_url)
         if soup is None:
             if error == "timeout":
-                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz schedule is not responding')
             elif error == "connection_error":
-                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz')
-            return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch upcoming matches')
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz schedule')
+            return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch cricket schedule')
 
         # Paginate the complete fixture list, not just the first eight cards.
         # Keep a conservative page size to protect the free Render worker.
