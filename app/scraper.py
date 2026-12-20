@@ -531,7 +531,7 @@ def extract_live_matches(soup):
                 _first(metadata, "state", "status", "statusText", "matchStatus", "matchState") or ""
             ).strip()
         metadata_state_lower = metadata_state.lower()
-        if re.search(r"\b(in progress|live|innings? break|day.?\s*[1-5]|stumps?)\b", metadata_state_lower):
+        if re.search(r"\b(in progress|live|innings? break|day.?\s*[1-5])\b", metadata_state_lower):
             status = "Live"
         elif re.search(r"\b(complete|completed|result|won|abandoned|no result|drawn)\b", metadata_state_lower):
             status = "Completed"
