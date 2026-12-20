@@ -110,8 +110,6 @@ def get_polled_match_detail(match_id):
 
 
 def _live_score_poll_loop():
-    phase = "live"
-    next_index = 0
     while True:
         with _live_match_ids_lock:
             match_ids = list(_live_match_ids)
@@ -119,30 +117,36 @@ def _live_score_poll_loop():
             time.sleep(3)
             continue
 
-        match_id = match_ids[next_index % len(match_ids)]
         started = time.monotonic()
-        try:
-            soup, data, error = fetch_match_detail(match_id)
-            if soup is not None and data:
-                with _live_score_snapshots_lock:
-                    _live_score_snapshots[match_id] = (soup, data, error, time.monotonic())
-                logger.info(
-                    "Provider poll phase=%s match_id=%s score=%s",
-                    phase, match_id, data.get("current_score")
-                )
-            else:
-                logger.warning(
-                    "Provider poll phase=%s match_id=%s failed: %s",
-                    phase, match_id, error
-                )
-        except Exception:
-            logger.exception("Provider poll phase=%s match_id=%s crashed", phase, match_id)
 
-        # Keep a strict minimum three-second gap between provider poll starts.
+        def refresh_match(match_id):
+            try:
+                soup, data, error = fetch_match_detail(match_id)
+                if soup is not None and data:
+                    with _live_score_snapshots_lock:
+                        _live_score_snapshots[match_id] = (soup, data, error, time.monotonic())
+                    logger.info(
+                        "Provider score refreshed match_id=%s score=%s",
+                        match_id, data.get("current_score")
+                    )
+                else:
+                    logger.warning(
+                        "Provider score refresh failed match_id=%s: %s",
+                        match_id, error
+                    )
+            except Exception:
+                logger.exception("Provider score refresh crashed for match_id=%s", match_id)
+
+        # Refresh all currently live matches, with bounded provider concurrency.
+        with ThreadPoolExecutor(max_workers=min(3, len(match_ids))) as executor:
+            futures = [executor.submit(refresh_match, match_id) for match_id in match_ids]
+            for future in as_completed(futures):
+                future.result()
+
+        # Start the next provider refresh cycle no sooner than three seconds
+        # after this cycle began; slow provider responses naturally extend it.
         elapsed = time.monotonic() - started
         time.sleep(max(0.0, 3.0 - elapsed))
-        phase = "score" if phase == "live" else "live"
-        next_index += 1
 
 
 def start_live_score_poller():
@@ -157,7 +161,7 @@ def start_live_score_poller():
             daemon=True,
         ).start()
         _poller_started = True
-        logger.info("Live-score provider poller started: alternating live/score every 3 seconds")
+        logger.info("Live-score provider poller started: refreshes all live matches every 3 seconds (max 3 concurrent)")
 
 
 # Shared schedule snapshot: live and upcoming endpoints consume the same
