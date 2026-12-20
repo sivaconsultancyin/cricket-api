@@ -2,7 +2,7 @@ import json
 import unittest
 from bs4 import BeautifulSoup
 
-from app.scraper import extract_live_matches
+from app.scraper import extract_live_matches, extract_start_time_from_match_page
 
 
 class LiveMatchMetadataTests(unittest.TestCase):
@@ -156,6 +156,56 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["match_format"], "FIRST_CLASS")
 
+
+    def test_extracts_teams_from_provider_match_title_when_card_nodes_are_missing(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/178387/test">Nepal vs Kuwait, 27th Match - Upcoming Match</a>
+          <span class="cb-text-live">Live</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["teams"], ["Nepal", "Kuwait"])
+        self.assertEqual(matches[0]["status"], "Upcoming")
+
+    def test_explicit_upcoming_title_wins_over_unrelated_live_badge(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/178391/test">Canada vs Uganda, 28th Match - Preview</a>
+          <span class="cb-text-live">Live</span>
+        </div>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+        self.assertEqual(matches[0]["status"], "Upcoming")
+        self.assertEqual(matches[0]["teams"], ["Canada", "Uganda"])
+
+
+    def test_extracts_provider_gmt_start_time_from_match_page(self):
+        html = """
+        <div>
+          <span>Date &amp; Time:</span>
+          <span>Match starts at Dec 21, 03:15 GMT</span>
+        </div>
+        """
+        start_time = extract_start_time_from_match_page(BeautifulSoup(html, "lxml"))
+        self.assertIsNotNone(start_time)
+        self.assertTrue(start_time.endswith("T03:15:00+00:00"))
+
+
+    def test_schedule_mode_attaches_provider_date_heading_to_match(self):
+        html = """
+        <section>
+          <h3>SUN, DEC 20 2026</h3>
+          <a href="/live-cricket-scores/10001/first">Team A vs Team B, Match 1</a>
+          <h3>MON, DEC 21 2026</h3>
+          <a href="/live-cricket-scores/10002/second">Team C vs Team D, Match 2</a>
+        </section>
+        """
+        matches = extract_live_matches(BeautifulSoup(html, "lxml"), schedule_mode=True)
+        by_id = {item["id"]: item for item in matches}
+        self.assertEqual(by_id[10001]["match_date"], "2026-12-20")
+        self.assertEqual(by_id[10002]["match_date"], "2026-12-21")
 
 if __name__ == "__main__":
     unittest.main()

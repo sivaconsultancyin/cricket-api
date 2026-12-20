@@ -19,10 +19,28 @@ from .scraper import (
     clean_team_name
 )
 
-def fetch_match_detail(match_id):
+def fetch_match_detail(match_id, include_start_time=False):
     """Prefer Cricbuzz match-centre JSON; fall back to HTML only when needed."""
     json_data, json_error = fetch_cricbuzz_match_json(match_id)
     if json_data and json_data.get("title"):
+        # The scorecard JSON often has teams/status but omits the scheduled
+        # start time. Fetch one match-centre HTML page to fill that field from
+        # Cricbuzz's explicit "Match starts at ... GMT" text.
+        if include_start_time and not json_data.get("start_time"):
+            html_soup, html_error = fetch_page(
+                f"{Config.CRICBUZZ_URL}/live-cricket-scores/{match_id}"
+            )
+            if html_soup is not None:
+                html_start = extract_start_time_from_match_page(html_soup)
+                if html_start:
+                    json_data["start_time"] = html_start
+                if len(json_data.get("teams") or []) < 2:
+                    html_data = extract_match_data(html_soup)
+                    if len(html_data.get("teams") or []) >= 2:
+                        json_data["teams"] = html_data["teams"][:2]
+            elif html_error:
+                logger.debug("Match %s HTML start-time enrichment unavailable: %s", match_id, html_error)
+
         # Preserve the existing route contract while the normalized data comes
         # from JSON. A tiny soup object is sufficient for callers that check None.
         from bs4 import BeautifulSoup
@@ -376,8 +394,19 @@ def create_app():
                 if parsed_start.tzinfo is None:
                     parsed_start = parsed_start.replace(tzinfo=timezone.utc)
             except (TypeError, ValueError):
-                rejected["missing_datetime"] += 1
-                continue
+                # The schedule page itself supplies an authoritative date
+                # heading even when it omits a kickoff time. Keep future-date
+                # fixtures without fabricating a clock time; same-day entries
+                # still require an exact provider start time for safe status.
+                try:
+                    source_date = datetime.fromisoformat(str(match.get("match_date"))).date()
+                except (TypeError, ValueError):
+                    rejected["missing_datetime"] += 1
+                    continue
+                if source_date <= now.date():
+                    rejected["missing_datetime"] += 1
+                    continue
+                parsed_start = datetime.combine(source_date, datetime.min.time(), tzinfo=timezone.utc)
             is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}
             if parsed_start <= now:
                 # A Test can remain in progress for up to five days. Never
@@ -422,7 +451,7 @@ def create_app():
         # Resolve missing team labels/times for at most six records per page.
         def enrich(match):
             match_id = int(match['id'])
-            detail_soup, detail, detail_error = fetch_match_detail(match_id)
+            detail_soup, detail, detail_error = fetch_match_detail(match_id, include_start_time=True)
             if detail_soup is None:
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
@@ -461,7 +490,7 @@ def create_app():
                     'status': 'Upcoming',
                     'match_format': match.get('match_format'),
                     'start_time': start_time,
-                    'match_date': _match_date_iso(start_time)
+                    'match_date': _match_date_iso(start_time) or match.get('match_date')
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)

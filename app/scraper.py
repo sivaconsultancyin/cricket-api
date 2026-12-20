@@ -273,7 +273,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             wickets = _as_number(_first(details, "wickets", "wkts", "teamWkts"), int)
             overs = _as_number(_first(details, "overs", "over", "oversFaced", "oversPlayed"), float)
             overs_text = str(overs) if overs is not None else ""
-            over_parts = re.match(r"^(\\d+)(?:\\.(\\d))?$", overs_text)
+            over_parts = re.match(r"^(\d+)(?:\\.(\d))?$", overs_text)
             legal_balls = None
             if over_parts:
                 ball_part = int(over_parts.group(2) or 0)
@@ -284,7 +284,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
                 "isCompleted", "isInningsComplete", "inningsComplete", "isDeclared"
             ))
             completed = explicit_complete or card_index < len(innings_cards) - 1 or bool(
-                re.search(r"complete|result|won|draw|abandon|innings\\s+break", str(status), flags=re.I)
+                re.search(r"complete|result|won|draw|abandon|innings\s+break", str(status), flags=re.I)
             )
             extras = _as_number(_first(details, "extras", "totalExtras"), int)
             target = _as_number(_first(details, "target", "targetRuns") or _first(card, "target", "targetRuns"), int)
@@ -473,6 +473,25 @@ def _metadata_start_time(metadata):
     return str(value).strip() or None
 
 
+def _teams_from_match_title(title):
+    """Extract two provider-named teams from a conventional 'A vs B' title."""
+    if not title:
+        return []
+    cleaned = re.sub(
+        r"\s*[-|]\s*(?:upcoming match|preview|live|innings? break|day\s*[1-5].*)$",
+        "",
+        str(title),
+        flags=re.I,
+    )
+    found = re.search(r"^\s*(.+?)\s+vs\.?\s+(.+?)(?:,|$)", cleaned, flags=re.I)
+    if not found:
+        return []
+    teams = [clean_team_name(found.group(1)), clean_team_name(found.group(2))]
+    if any(not team or team.casefold() in {"tbc", "to be confirmed"} for team in teams):
+        return []
+    return teams
+
+
 def _card_team_names(card):
     """Extract both team labels from the match card's dedicated team nodes."""
     names = []
@@ -534,10 +553,36 @@ def extract_match_format(title, metadata=None):
     return None
 
 
+def _schedule_dates_by_match_id(soup):
+    """Associate provider date headings with following schedule match links."""
+    dates = {}
+    current_date = None
+    heading = re.compile(r"^(?:MON|TUE|WED|THU|FRI|SAT|SUN),?\s+([A-Z]{3})\s+(\d{1,2})\s+(\d{4})$", re.I)
+    for node in soup.descendants:
+        if isinstance(node, str):
+            value = re.sub(r"\s+", " ", str(node)).strip()
+            found = heading.fullmatch(value)
+            if found:
+                try:
+                    current_date = datetime.strptime(
+                        f"{found.group(1)} {int(found.group(2))} {int(found.group(3))}",
+                        "%b %d %Y",
+                    ).date().isoformat()
+                except ValueError:
+                    current_date = None
+        elif getattr(node, "name", None) == "a":
+            href = node.get("href", "")
+            match = re.search(r"/live-cricket-scores/(\d+)", href)
+            if match and current_date:
+                dates[int(match.group(1))] = current_date
+    return dates
+
+
 def extract_live_matches(soup, schedule_mode=False):
     """Extract match cards across all available cricket formats."""
     matches = []
     all_links = soup.find_all("a", href=True)
+    schedule_dates = _schedule_dates_by_match_id(soup) if schedule_mode else {}
     logger.debug("Found %s total links on the page", len(all_links))
 
     for anchor in all_links:
@@ -604,13 +649,25 @@ def extract_live_matches(soup, schedule_mode=False):
                     break
             card = card.parent
 
-        # The all-categories upcoming-series page is itself the provider's
-        # schedule feed. Ancestor text can include unrelated completed/live
-        # cards (or page-level result snippets), so do not let those snippets
-        # reclassify a scheduled fixture. Live/homepage callers retain the
-        # normal per-match status detection above.
+        # On the schedule page, classify from this match's own title only;
+        # shared ancestor badges can belong to a different fixture.
+        title_status = raw_title.lower()
         if schedule_mode:
-            status = "Upcoming"
+            if re.search(r"\b(upcoming match|preview|scheduled)\b", title_status):
+                status = "Upcoming"
+            elif re.search(r"\b(innings? break|in progress|live|day\s*[1-5])\b", title_status):
+                status = "Live"
+            elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
+                status = "Completed"
+            else:
+                status = "Upcoming"
+        else:
+            if re.search(r"\b(upcoming match|preview|scheduled)\b", title_status):
+                status = "Upcoming"
+            elif re.search(r"\b(innings? break|in progress|live|day\s*[1-5])\b", title_status):
+                status = "Live"
+            elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
+                status = "Completed"
 
         # Some homepage anchors contain only team names. Inspect nearby card
         # text as well as structured metadata to identify unofficial Tests.
@@ -636,6 +693,10 @@ def extract_live_matches(soup, schedule_mode=False):
                     break
                 card = card.parent
 
+        # Parse explicit provider title before trying abbreviated senior-team codes.
+        if len(teams) < 2:
+            teams = _teams_from_match_title(raw_title) or _teams_from_match_title(title)
+
         # Abbreviations are a last resort only for ordinary senior teams.
         if len(teams) < 2 and not re.search(r"\b(women|u19|under.?19|a team|academy)\b", title, re.I):
             team_map = {
@@ -648,6 +709,7 @@ def extract_live_matches(soup, schedule_mode=False):
             teams = list(dict.fromkeys(team_map[code] for code in codes))[:2]
 
         start_time = _metadata_start_time(metadata)
+        match_date = schedule_dates.get(match_id)
         if not start_time:
             card = anchor
             for _ in range(5):
@@ -686,7 +748,8 @@ def extract_live_matches(soup, schedule_mode=False):
                 or extract_match_format(raw_title, metadata)
                 or extract_match_format(title, metadata)
             ),
-            "start_time": start_time
+            "start_time": start_time,
+            "match_date": match_date
         })
 
     unique = {item["id"]: item for item in matches}
@@ -710,24 +773,41 @@ def clean_team_name(name):
 # Start time extraction from match page (for enrichment)
 # ----------------------------------------------------------------------
 def extract_start_time_from_match_page(soup):
-    """Extract start time from the match scorecard page."""
-    # Look for Date & Time in the info section
+    """Extract a provider-published match start time from match-centre HTML."""
+    # Cricbuzz match pages expose strings such as
+    # "Match starts at Dec 21, 03:15 GMT" (UTC, with no year).
+    page_text = soup.get_text(" ", strip=True)
+    starts = re.search(
+        r"Match\s+starts\s+at\s+([A-Za-z]{3,9})\s+(\d{1,2}),\s*(\d{1,2}:\d{2})\s*(GMT|UTC)",
+        page_text,
+        re.I,
+    )
+    if starts:
+        now = datetime.now(timezone.utc)
+        month_text, day_text, clock_text = starts.group(1), starts.group(2), starts.group(3)
+        candidates = []
+        for year in (now.year - 1, now.year, now.year + 1):
+            try:
+                candidates.append(datetime.strptime(
+                    f"{year} {month_text[:3]} {int(day_text)} {clock_text}",
+                    "%Y %b %d %H:%M",
+                ).replace(tzinfo=timezone.utc))
+            except ValueError:
+                continue
+        return min(candidates, key=lambda value: abs((value - now).total_seconds())).isoformat() if candidates else None
+
+    # Older match pages sometimes expose a local-time label instead.
     info_items = soup.find_all('div', class_='cb-col')
     for item in info_items:
-        text = item.get_text()
+        text = item.get_text(" ", strip=True)
         if 'Date & Time' in text or 'Start Time' in text:
-            # Extract the time part
             time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)
             if time_match:
                 return time_match.group(1)
-    
-    # Fallback: look for time pattern
+
     time_pattern = re.compile(r'\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL', re.I)
     time_elem = soup.find(string=time_pattern)
-    if time_elem:
-        return time_elem.strip()
-    
-    return None
+    return time_elem.strip() if time_elem else None
 
 # ----------------------------------------------------------------------
 # Scorecard data extraction (unchanged)
