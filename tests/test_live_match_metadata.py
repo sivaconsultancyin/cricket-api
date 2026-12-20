@@ -6,6 +6,26 @@ from app.scraper import extract_live_matches
 
 
 class LiveMatchMetadataTests(unittest.TestCase):
+    def test_schedule_mode_ignores_unrelated_completed_ancestor_text(self):
+        html = """
+        <div class="schedule-page">
+          <span>Previous match completed</span>
+          <div class="schedule-card">
+            <a href="/live-cricket-scores/151228/test-match">Australia vs New Zealand, 2nd Test</a>
+            <span class="schedule-date" timestamp="1797813000000"></span>
+          </div>
+        </div>
+        """
+        soup = BeautifulSoup(html, "lxml")
+
+        normal = extract_live_matches(soup)
+        scheduled = extract_live_matches(soup, schedule_mode=True)
+
+        self.assertEqual(normal[0]["status"], "Completed")
+        self.assertEqual(scheduled[0]["status"], "Upcoming")
+        self.assertEqual(scheduled[0]["id"], 151228)
+        self.assertEqual(scheduled[0]["match_format"], "TEST")
+
     def test_uses_embedded_team_names_and_start_time(self):
         payload = {
             "matchInfo": {
