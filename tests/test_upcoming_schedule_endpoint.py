@@ -60,6 +60,36 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in payload["matches"]], [10])
         self.assertEqual(payload["pagination"]["total"], 1)
 
+    @patch("app.main.fetch_match_detail")
+    @patch("app.main.extract_live_matches")
+    @patch("app.main.fetch_page")
+    def test_past_test_matches_are_checked_against_match_centre_not_date_only(
+        self, fetch_page, extract_live_matches, fetch_match_detail
+    ):
+        fetch_page.return_value = (object(), None)
+        extract_live_matches.return_value = [
+            {"id": 201, "teams": ["South Africa", "England"], "title": "South Africa vs England, 1st Test",
+             "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+            {"id": 202, "teams": ["Australia", "New Zealand"], "title": "Australia vs New Zealand, 2nd Test",
+             "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+            {"id": 203, "teams": ["India", "Sri Lanka"], "title": "India vs Sri Lanka, Test",
+             "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+        ]
+        fetch_match_detail.side_effect = [
+            (object(), {"status": "Day 2: South Africa batting", "scorecard_available": True,
+                        "current_score": {"runs": 100}}, None),
+            (object(), {"status": "Match drawn", "scorecard_available": False}, None),
+            (None, None, "timeout"),
+        ]
+
+        response = self.client.get("/upcoming-matches?page=1&per_page=50")
+        payload = response.get_json()["data"]
+
+        self.assertEqual(response.status_code, 200)
+        # Live, completed and unverifiable Tests must never be mislabeled Upcoming.
+        self.assertEqual(payload["matches"], [])
+        self.assertEqual(fetch_match_detail.call_count, 3)
+
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
     def test_falls_back_to_mobile_all_schedule_when_desktop_has_no_cards(
