@@ -186,6 +186,21 @@ def create_app():
         # Use Cricbuzz's all-categories schedule page as the source of truth.
         schedule_url = f"{Config.CRICBUZZ_URL}/cricket-schedule/upcoming-series/all"
         soup, error = fetch_page(schedule_url)
+        matches = extract_live_matches(soup) if soup is not None else []
+
+        # Cricbuzz sometimes serves a different/empty desktop schedule payload
+        # to automated clients. Retry the same all-categories schedule on its
+        # mobile host before returning an empty list; never synthesize fixtures.
+        if not matches:
+            mobile_url = "https://m.cricbuzz.com/cricket-schedule/upcoming-series/all"
+            mobile_soup, mobile_error = fetch_page(mobile_url)
+            if mobile_soup is not None:
+                mobile_matches = extract_live_matches(mobile_soup)
+                if mobile_matches:
+                    soup, matches, error = mobile_soup, mobile_matches, None
+            elif soup is None:
+                error = mobile_error or error
+
         if soup is None:
             if error == "timeout":
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz schedule is not responding')
@@ -204,7 +219,6 @@ def create_app():
         except (TypeError, ValueError):
             per_page = 20
 
-        matches = extract_live_matches(soup)
         scheduled = [
             m for m in matches
             if str(m.get('status', '')).strip().lower() == 'upcoming'
