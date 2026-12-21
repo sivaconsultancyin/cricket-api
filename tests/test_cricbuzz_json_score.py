@@ -221,5 +221,59 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
         self.assertEqual(data["bowling"][1]["wickets"], 4)
 
 
+    def test_full_scorecard_preserves_each_innings_batting_bowling_extras_and_fall_of_wickets(self):
+        live = {
+            "matchHeader": {
+                "matchDescription": "West Indies Women vs Pakistan Women, 3rd ODI",
+                "team1": {"name": "West Indies Women"},
+                "team2": {"name": "Pakistan Women"},
+            },
+            "miniscore": {"status": "Pakistan Women need 164 runs"},
+        }
+        scorecard = {"scoreCard": [{
+            "scoreDetails": {
+                "runs": 163, "wickets": 10, "overs": 37.4, "extras": 6,
+                "byes": 0, "legByes": 3, "wides": 3, "noBalls": 0, "penalty": 0,
+            },
+            "batTeamDetails": {
+                "batTeamName": "West Indies Women",
+                "batsmenData": {
+                    "1": {"batName": "Hayley Matthews", "batRuns": 23, "batBalls": 30,
+                          "batFours": 3, "batSixes": 0, "batStrikeRate": 76.67,
+                          "outDesc": "c Shawaal Zulfiqar b Nashra Sandhu"},
+                    "2": {"batName": "Realeanna Grimmond", "batRuns": 4, "batBalls": 9,
+                          "batFours": 0, "batSixes": 0, "batStrikeRate": 44.44,
+                          "outDesc": "lbw b Umm-e-Hani"},
+                },
+            },
+            "bowlTeamDetails": {
+                "bowlTeamName": "Pakistan Women",
+                "bowlersData": {
+                    "1": {"bowlName": "Fatima Sana", "bowlOvers": 4.0, "bowlMaidens": 0,
+                          "bowlRuns": 20, "bowlWickets": 0, "bowlEconomy": 5.0},
+                    "2": {"bowlName": "Umm-e-Hani", "bowlOvers": 8.0, "bowlMaidens": 2,
+                          "bowlRuns": 21, "bowlWickets": 4, "bowlEconomy": 2.6},
+                },
+            },
+            "wicketsData": {
+                "1": {"wktNum": 1, "batsmanName": "Realeanna Grimmond", "wktRuns": 19, "wktOver": 3.4},
+                "2": {"wktNum": 2, "batsmanName": "Hayley Matthews", "wktRuns": 37, "wktOver": 8.5},
+            },
+        }]}
+        data = parse_cricbuzz_json(179465, live, scorecard)
+        innings = data["innings"][0]
+        self.assertEqual(len(innings["batting"]), 2)
+        self.assertEqual(innings["batting"][0]["dismissal"], "c Shawaal Zulfiqar b Nashra Sandhu")
+        self.assertEqual(len(innings["bowling"]), 2)
+        self.assertEqual(innings["extras_detail"]["leg_byes"], 3)
+        self.assertEqual(innings["extras_detail"]["wides"], 3)
+        self.assertEqual(innings["legal_balls"], 226)
+        self.assertEqual(data["extras"]["total"], 6)
+        self.assertEqual(data["fall_of_wickets"], innings["fall_of_wickets"])
+        self.assertEqual(innings["fall_of_wickets"][0], {
+            "wicket": 1, "batter": "Realeanna Grimmond", "score": 19, "overs": 3.4
+        })
+
+
 if __name__ == "__main__":
     unittest.main()

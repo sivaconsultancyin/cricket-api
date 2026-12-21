@@ -209,6 +209,7 @@ def _player_rows(raw, kind):
                 "fours": _as_number(_first(row, "batFours", "fours", "4s"), int),
                 "sixes": _as_number(_first(row, "batSixes", "sixes", "6s"), int),
                 "sr": _as_number(_first(row, "batStrikeRate", "strikeRate", "sr"), float),
+                "dismissal": _first(row, "outDesc", "dismissal", "outDescription", "wicketDesc"),
             }
         else:
             item = {
@@ -277,7 +278,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             wickets = _as_number(_first(details, "wickets", "wkts", "teamWkts"), int)
             overs = _as_number(_first(details, "overs", "over", "oversFaced", "oversPlayed"), float)
             overs_text = str(overs) if overs is not None else ""
-            over_parts = re.match(r"^(\d+)(?:\\.(\d))?$", overs_text)
+            over_parts = re.match(r"^(\d+)(?:\.(\d))?$", overs_text)
             legal_balls = None
             if over_parts:
                 ball_part = int(over_parts.group(2) or 0)
@@ -302,6 +303,30 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
                     "overs": overs,
                     "legal_balls": legal_balls,
                     "extras": extras,
+                    "extras_detail": {
+                        "byes": _as_number(_first(details, "byes") or _first(card.get("extrasData") or {}, "byes", "b"), int),
+                        "leg_byes": _as_number(_first(details, "legByes", "leg_byes") or _first(card.get("extrasData") or {}, "legByes", "leg_byes", "lb"), int),
+                        "wides": _as_number(_first(details, "wides") or _first(card.get("extrasData") or {}, "wides", "wd"), int),
+                        "no_balls": _as_number(_first(details, "noBalls", "noballs") or _first(card.get("extrasData") or {}, "noBalls", "noballs", "nb"), int),
+                        "penalty": _as_number(_first(details, "penalty") or _first(card.get("extrasData") or {}, "penalty", "p"), int),
+                        "total": extras,
+                    },
+                    "batting": _player_rows(bat_team.get("batsmenData") or bat_team.get("batsmen"), "batting"),
+                    "bowling": _player_rows(bowl_team.get("bowlersData") or bowl_team.get("bowlers"), "bowling"),
+                    "fall_of_wickets": [
+                        {
+                            "wicket": _as_number(_first(wicket, "wktNum", "wicketNumber", "number"), int) or index + 1,
+                            "batter": _first(wicket, "batsmanName", "batName", "name", "playerName"),
+                            "score": _as_number(_first(wicket, "wktRuns", "score", "runs"), int),
+                            "overs": _as_number(_first(wicket, "wktOver", "over", "overs"), float),
+                        }
+                        for index, wicket in enumerate(
+                            (list((card.get("wicketsData") or {}).values())
+                             if isinstance(card.get("wicketsData"), dict)
+                             else (card.get("wicketsData") or []))
+                        )
+                        if isinstance(wicket, dict)
+                    ],
                     "target": target,
                     "completed": completed,
                 })
@@ -405,6 +430,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         "run_rate": run_rate,
         "batting": batting,
         "bowling": bowling,
+        "extras": innings_scores[-1].get("extras_detail") if innings_scores else None,
+        "fall_of_wickets": innings_scores[-1].get("fall_of_wickets", []) if innings_scores else [],
     }
 
 

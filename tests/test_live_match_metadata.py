@@ -1,5 +1,6 @@
 import json
 import unittest
+from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 
 from app.scraper import extract_live_matches, extract_start_time_from_match_page
@@ -209,6 +210,8 @@ class LiveMatchMetadataTests(unittest.TestCase):
 
 
     def test_future_test_schedule_date_overrides_stale_live_state_and_day_label(self):
+        future_day = datetime.now(timezone.utc).date() + timedelta(days=1)
+        future_heading = future_day.strftime('%a, %b %d %Y').upper()
         payload = {
             "matchInfo": {
                 "matchId": 22222,
@@ -221,7 +224,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
         html = f"""
         <script type="application/json">{json.dumps(payload)}</script>
         <section>
-          <h3>MON, DEC 21 2026</h3>
+          <h3>{future_heading}</h3>
           <a href="/live-cricket-scores/22222/test-match">Australia vs New Zealand, 1st Test, Day 1</a>
         </section>
         """
@@ -229,7 +232,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
 
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["status"], "Upcoming")
-        self.assertEqual(matches[0]["match_date"], "2026-12-21")
+        self.assertEqual(matches[0]["match_date"], future_day.isoformat())
         self.assertEqual(matches[0]["match_format"], "TEST")
 
     def test_future_schedule_timestamp_overrides_stale_live_badge(self):
