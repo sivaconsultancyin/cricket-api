@@ -10,7 +10,6 @@ from markupsafe import escape
 
 from .config import Config
 from .utils import setup_logging, success_response, error_response, json_error_response
-from .predictions import estimate_chase_probability, build_probability_timeline
 from .scraper import (
     fetch_page,
     fetch_cricbuzz_match_json,
@@ -681,8 +680,8 @@ def create_app():
             'run_rate': data.get('run_rate'),
             'match_format': data.get('match_format'),
             'ball_by_ball': data.get('ball_by_ball', []),
-            'win_probability': estimate_chase_probability(data.get('teams', []), data.get('innings', []), data.get('current_score'), data.get('match_format')),
-            'probability_timeline': build_probability_timeline(data.get('ball_by_ball', []), data.get('teams', []), data.get('innings', []), data.get('match_format')),
+            'win_probability': data.get('win_probability'),
+            'probability_timeline': data.get('probability_timeline', []),
             # Live endpoint is intentionally a compact live summary. Full
             # innings, batting/bowling tables, extras and wickets belong to
             # the dedicated /score endpoint.
@@ -722,8 +721,8 @@ def create_app():
             'run_rate': data.get('run_rate'),
             'match_format': data.get('match_format'),
             'ball_by_ball': data.get('ball_by_ball', []),
-            'win_probability': estimate_chase_probability(data.get('teams', []), data.get('innings', []), data.get('current_score'), data.get('match_format')),
-            'probability_timeline': build_probability_timeline(data.get('ball_by_ball', []), data.get('teams', []), data.get('innings', []), data.get('match_format')),
+            'win_probability': data.get('win_probability'),
+            'probability_timeline': data.get('probability_timeline', []),
             'batting': data.get('batting', []),
             'bowling': data.get('bowling', []),
             'extras': data.get('extras'),
