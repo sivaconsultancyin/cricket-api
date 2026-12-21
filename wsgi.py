@@ -1,11 +1,89 @@
-from app.main import create_app, start_live_score_poller
+import hashlib
+import hmac
+import json
+import logging
+import os
+import time
+
+import requests
+
+from app import main as cricket_main
 from app.espn_provider import espn_blueprint
 
-app = create_app()
+logger = logging.getLogger(__name__)
+app = cricket_main.create_app()
 app.register_blueprint(espn_blueprint)
 
+# Keep the most recently published fixture metadata so score pushes contain
+# the teams/format needed by BigDaddy without a second provider GET.
+_latest_fixtures = {}
+_last_pushed_hashes = {}
+
+
+def _capture_live_fixtures(soup, *args, **kwargs):
+    matches = _original_extract_live_matches(soup, *args, **kwargs)
+    if not kwargs.get("schedule_mode", False):
+        for fixture in matches:
+            match_id = str(fixture.get("id") or fixture.get("match_id") or "")
+            if match_id:
+                _latest_fixtures[match_id] = fixture
+    return matches
+
+
+_original_extract_live_matches = cricket_main.extract_live_matches
+cricket_main.extract_live_matches = _capture_live_fixtures
+
+_original_fetch_match_detail = cricket_main.fetch_match_detail
+
+
+def _push_score_when_changed(match_id, *args, **kwargs):
+    result = _original_fetch_match_detail(match_id, *args, **kwargs)
+    soup, score, error = result
+    if soup is None or not isinstance(score, dict):
+        return result
+
+    webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+    webhook_secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not webhook_secret:
+        return result
+
+    fixture = _latest_fixtures.get(str(match_id))
+    if not fixture:
+        return result
+
+    payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    if _last_pushed_hashes.get(str(match_id)) == digest:
+        return result
+
+    timestamp = str(int(time.time()))
+    signed = (timestamp + "." + body).encode("utf-8")
+    signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    try:
+        response = requests.post(
+            webhook_url,
+            data=body.encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "X-Cricket-Timestamp": timestamp,
+                "X-Cricket-Signature": "sha256=" + signature,
+            },
+            timeout=2.5,
+        )
+        response.raise_for_status()
+        _last_pushed_hashes[str(match_id)] = digest
+        logger.info("BigDaddy score webhook delivered match_id=%s", match_id)
+    except requests.RequestException as exc:
+        # Do not mark as delivered; the next poll retries the same score.
+        logger.warning("BigDaddy score webhook failed match_id=%s: %s", match_id, exc)
+    return result
+
+
+cricket_main.fetch_match_detail = _push_score_when_changed
+
 # Render runs one Gunicorn worker; start the provider poller once per process.
-start_live_score_poller()
+cricket_main.start_live_score_poller()
 
 if __name__ == "__main__":
     app.run()
