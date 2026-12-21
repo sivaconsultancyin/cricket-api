@@ -39,7 +39,7 @@ class ProviderResilienceTests(unittest.TestCase):
         "title": "A vs B", "current_score": {"runs": 120, "wickets": 3, "overs": 15.2}
     })
     @patch.object(scraper, "fetch_json")
-    def test_live_score_uses_scorecard_endpoint_without_commentary(self, mock_fetch, mock_parse):
+    def test_live_score_uses_scorecard_and_optional_commentary(self, mock_fetch, mock_parse):
         scorecard_payload = {
             "matchHeader": {"matchDescription": "A vs B"},
             "scoreCard": [{"scoreDetails": {"runs": 120, "wickets": 3, "overs": 15.2}}],
@@ -50,10 +50,10 @@ class ProviderResilienceTests(unittest.TestCase):
 
         self.assertIsNone(error)
         self.assertEqual(data["current_score"]["runs"], 120)
-        mock_fetch.assert_called_once()
-        requested_url = mock_fetch.call_args.args[0]
-        self.assertIn("/scorecard/179221", requested_url)
-        self.assertNotIn("/comm/", requested_url)
+        self.assertEqual(mock_fetch.call_count, 2)
+        requested_urls = [call.args[0] for call in mock_fetch.call_args_list]
+        self.assertIn("https://www.cricbuzz.com/api/mcenter/scorecard/179221", requested_urls)
+        self.assertIn("https://www.cricbuzz.com/api/mcenter/comm/179221", requested_urls)
         mock_parse.assert_called_once_with(179221, scorecard_payload, scorecard_payload)
     @patch.object(scraper.time, "sleep")
     @patch.object(scraper.requests, "get")
