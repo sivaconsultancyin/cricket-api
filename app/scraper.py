@@ -8,6 +8,7 @@ import requests
 import logging
 from bs4 import BeautifulSoup
 from .config import Config
+from .predictions import extract_ball_events
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +257,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         _first(commentary, "status") or "Unknown"
     )
     current_score = _score_from_miniscore(mini, header)
+    match_format = _first(header, "matchFormat", "format", "matchType")
     run_rate = _as_number(_first(mini, "currentRunRate", "runRate", "rr"), float)
     batting = []
     bowling = []
@@ -421,6 +423,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         "title": str(title) if title else None,
         "teams": teams[:2],
         "status": str(status),
+        "match_format": str(match_format) if match_format else None,
+        "ball_by_ball": extract_ball_events(live_payload, match_id),
         "scorecard_available": scorecard_available,
         "scorecard_status": "available" if scorecard_available else "unavailable",
         "start_time": start_time,
