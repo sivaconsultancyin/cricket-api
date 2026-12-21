@@ -28,6 +28,14 @@ class LivePredictionTests(unittest.TestCase):
         self.assertEqual(result["balls_remaining"], 48)
         self.assertEqual(result["required_run_rate"], 10.0)
 
+    def test_first_innings_has_low_confidence_estimate(self):
+        innings = [{"innings_number": 1, "batting_team": "India", "bowling_team": "Australia",
+                    "runs": 80, "wickets": 2, "overs": 10.0, "legal_balls": 60}]
+        result = estimate_chase_probability(["India", "Australia"], innings,
+            {"team": "India", "runs": 80, "wickets": 2, "overs": 10.0}, "T20")
+        self.assertEqual(result["status"], "estimated")
+        self.assertEqual(result["model"], "limited_overs_first_innings_v1")
+        self.assertEqual(sum(result["probabilities"].values()), 100.0)
     def test_no_prediction_for_test_or_missing_target(self):
         innings = [{"innings_number": 2, "batting_team": "A", "bowling_team": "B",
                     "runs": 20, "wickets": 1, "overs": 5.0}]
