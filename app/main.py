@@ -297,7 +297,8 @@ def cache_ttl(seconds=Config.CACHE_TTL):
                 query_key = ""
             key = str(args) + str(kwargs) + query_key
             with cache_lock:
-                cached = cache.get(key)                if cached and time.time() - cached[1] < seconds:
+                cached = cache.get(key)
+                if cached and time.time() - cached[1] < seconds:
                     return cached[0]
                 flight_lock = inflight.setdefault(key, Lock())
 
