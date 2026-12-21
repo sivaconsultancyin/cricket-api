@@ -440,10 +440,9 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
 
 
 def fetch_cricbuzz_match_json(match_id):
-    """Fetch live score data from the innings scorecard endpoint only.
+    """Fetch the scorecard plus the optional latest ball-by-ball commentary feed.
 
-    Commentary is deliberately not requested: it is not required by the app's
-    live-score UI and Cricbuzz frequently returns HTTP 204 for that endpoint.
+    Commentary is best-effort so an unavailable feed never blocks the scorecard.
     """
     url = f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
     commentary_url = f"{Config.CRICBUZZ_URL}/api/mcenter/comm/{match_id}"
