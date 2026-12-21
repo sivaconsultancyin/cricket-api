@@ -747,7 +747,7 @@ def create_app():
         graphs = {}
         provider_errors = {}
         for graph_name, graph_url in provider_paths.items():
-            payload, fetch_error = fetch_json(graph_url)
+            payload, fetch_error = fetch_json(graph_url, allow_list=True)
             graphs[graph_name] = payload
             if fetch_error:
                 provider_errors[graph_name] = fetch_error
