@@ -644,7 +644,39 @@ def create_app():
         if not data.get('title'):
             return error_response(404, 'MATCH_NOT_FOUND', f'No match found with id {match_id}')
 
+        batting = data.get('batting') or []
+        bowling = data.get('bowling') or []
         response_data = {
+            'match_id': match_id,
+            'title': data['title'],
+            'teams': data.get('teams', []),
+            'status': data.get('status') or 'Unknown',
+            'start_time': data.get('start_time'),
+            'current_score': data.get('current_score'),
+            'current_innings': data.get('current_innings'),
+            'run_rate': data.get('run_rate'),
+            # Live endpoint is intentionally a compact live summary. Full
+            # innings, batting/bowling tables, extras and wickets belong to
+            # the dedicated /score endpoint.
+            'batting': batting[:2],
+            'bowling': bowling[:2],
+        }
+        return success_response(response_data)
+
+    @app.route('/matches/<int:match_id>/score', methods=['GET'])
+    def match_score(match_id):
+        """Return the complete scorecard, including every innings and player row."""
+        soup, data, error = get_polled_match_detail(match_id)
+        if soup is None or not data or not data.get('title'):
+            if error == "timeout":
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
+            if error == "connection_error":
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz')
+            if error == "http_404":
+                return error_response(404, 'MATCH_NOT_FOUND', f'No match found with id {match_id}')
+            return error_response(404, 'MATCH_NOT_FOUND', f'No match found with id {match_id}')
+
+        return success_response({
             'match_id': match_id,
             'title': data['title'],
             'teams': data.get('teams', []),
@@ -653,7 +685,7 @@ def create_app():
             'scorecard_status': data.get('scorecard_status') or 'unavailable',
             'scorecard_message': (
                 None if data.get('scorecard_available')
-                else 'Live scorecard data is not available from Cricbuzz yet.'
+                else 'Full scorecard data is not available from Cricbuzz yet.'
             ),
             'start_time': data.get('start_time'),
             'current_score': data.get('current_score'),
@@ -663,14 +695,8 @@ def create_app():
             'batting': data.get('batting', []),
             'bowling': data.get('bowling', []),
             'extras': data.get('extras'),
-            'fall_of_wickets': data.get('fall_of_wickets', [])
-        }
-        return success_response(response_data)
-
-    @app.route('/matches/<int:match_id>/score', methods=['GET'])
-    def match_score(match_id):
-        """Return detailed scorecard for a specific match."""
-        return match_live(match_id)
+            'fall_of_wickets': data.get('fall_of_wickets', []),
+        })
 
     # Legacy endpoints
     @app.route('/score', methods=['GET'])
