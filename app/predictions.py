@@ -99,12 +99,12 @@ def extract_ball_events(payload, match_id=None):
     if not isinstance(payload, dict):
         return []
     candidates = []
-    for key in ("matchCommentary", "commentaryList", "commentary", "ballByBall", "ball_by_ball"):
+    for key in ("matchCommentary", "commentaryList", "commentary", "ballByBall", "ball_by_ball", "comwrapper"):
         value = payload.get(key)
         if isinstance(value, list):
             candidates.extend(value)
         elif isinstance(value, dict):
-            for nested_key in ("commentaryList", "commentary", "items", "balls", "events"):
+            for nested_key in ("commentaryList", "commentary", "items", "balls", "events", "comwrapper"):
                 nested = value.get(nested_key)
                 if isinstance(nested, list):
                     candidates.extend(nested)
@@ -113,25 +113,32 @@ def extract_ball_events(payload, match_id=None):
     for raw in candidates:
         if not isinstance(raw, dict):
             continue
-        text = raw.get("commText") or raw.get("commentary") or raw.get("text") or raw.get("comment")
-        over = raw.get("overNumber", raw.get("over", raw.get("over_num")))
-        ball = raw.get("ballNumber", raw.get("ball", raw.get("ball_num")))
-        cumulative_runs = raw.get("cumulativeRuns", raw.get("scoreAfter", raw.get("teamScore")))
-        ball_runs = raw.get("totalRuns", raw.get("runs", raw.get("run")))
-        wickets = raw.get("wicketsAfter", raw.get("wicketCount"))
+        commentary = raw.get("commentary") if isinstance(raw.get("commentary"), dict) else raw
+        text = commentary.get("commtxt") or commentary.get("commText") or commentary.get("commentary") or commentary.get("text") or commentary.get("comment")
+        over = commentary.get("overnum", commentary.get("overNumber", commentary.get("over", commentary.get("over_num"))))
+        ball = commentary.get("ballnbr", commentary.get("ballNumber", commentary.get("ball", commentary.get("ball_num"))))
+        score_text = str(commentary.get("batteamscore") or "")
+        score_match = re.search(r"(\\d+)\\s*[-/]\\s*(\\d+)", score_text)
+        cumulative_runs = commentary.get("cumulativeRuns", commentary.get("scoreAfter", commentary.get("teamScore")))
+        if cumulative_runs is None and score_match:
+            cumulative_runs = int(score_match.group(1))
+        ball_runs = commentary.get("totalRuns", commentary.get("runs", commentary.get("run")))
+        wickets = commentary.get("wicketsAfter", commentary.get("wicketCount"))
+        if wickets is None and score_match:
+            wickets = int(score_match.group(2))
         event = {
             "match_id": match_id,
-            "innings": raw.get("inningsNumber", raw.get("innings", raw.get("inning"))),
+            "innings": commentary.get("inningsid", commentary.get("inningsNumber", commentary.get("innings", commentary.get("inning")))),
             "over": over,
             "ball": ball,
             "text": str(text).strip() if text else None,
-            "batter": raw.get("batsmanName") or raw.get("batter"),
-            "bowler": raw.get("bowlerName") or raw.get("bowler"),
+            "batter": commentary.get("batsmanName") or commentary.get("batter"),
+            "bowler": commentary.get("bowlerName") or commentary.get("bowler"),
             "ball_runs": ball_runs if isinstance(ball_runs, (int, float)) else None,
             "runs": cumulative_runs if isinstance(cumulative_runs, (int, float)) else None,
             "wickets": wickets if isinstance(wickets, (int, float)) else None,
-            "timestamp": raw.get("timestamp") or raw.get("eventTime"),
-            "event_id": raw.get("eventId") or raw.get("id"),
+            "timestamp": commentary.get("timestamp") or commentary.get("eventTime"),
+            "event_id": commentary.get("eventId") or commentary.get("id") or (str(commentary.get("inningsid")) + ":" + str(over) + ":" + str(ball) if over is not None and ball is not None else None),
         }
         if event["text"] is None and event["over"] is None and event["event_id"] is None:
             continue
