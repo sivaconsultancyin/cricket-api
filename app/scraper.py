@@ -278,7 +278,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             wickets = _as_number(_first(details, "wickets", "wkts", "teamWkts"), int)
             overs = _as_number(_first(details, "overs", "over", "oversFaced", "oversPlayed"), float)
             overs_text = str(overs) if overs is not None else ""
-            over_parts = re.match(r"^(\d+)(?:\\.(\d))?$", overs_text)
+            over_parts = re.match(r"^(\d+)(?:\.(\d))?$", overs_text)
             legal_balls = None
             if over_parts:
                 ball_part = int(over_parts.group(2) or 0)
@@ -430,6 +430,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         "run_rate": run_rate,
         "batting": batting,
         "bowling": bowling,
+        "extras": innings_scores[-1].get("extras_detail") if innings_scores else None,
+        "fall_of_wickets": innings_scores[-1].get("fall_of_wickets", []) if innings_scores else [],
     }
 
 
