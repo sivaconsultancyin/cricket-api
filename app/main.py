@@ -661,7 +661,9 @@ def create_app():
             'innings': data.get('innings', []),
             'run_rate': data.get('run_rate'),
             'batting': data.get('batting', []),
-            'bowling': data.get('bowling', [])
+            'bowling': data.get('bowling', []),
+            'extras': data.get('extras'),
+            'fall_of_wickets': data.get('fall_of_wickets', [])
         }
         return success_response(response_data)
 
