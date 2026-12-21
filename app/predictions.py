@@ -118,7 +118,7 @@ def extract_ball_events(payload, match_id=None):
         over = commentary.get("overnum", commentary.get("overNumber", commentary.get("over", commentary.get("over_num"))))
         ball = commentary.get("ballnbr", commentary.get("ballNumber", commentary.get("ball", commentary.get("ball_num"))))
         score_text = str(commentary.get("batteamscore") or "")
-        score_match = re.search(r"(\\d+)\\s*[-/]\\s*(\\d+)", score_text)
+        score_match = re.search(r"(\d+)\s*[-/]\s*(\d+)", score_text)
         cumulative_runs = commentary.get("cumulativeRuns", commentary.get("scoreAfter", commentary.get("teamScore")))
         if cumulative_runs is None and score_match:
             cumulative_runs = int(score_match.group(1))
