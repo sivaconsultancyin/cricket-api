@@ -21,8 +21,8 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 | `/health` | GET | Health check with uptime and version. |
 | `/live-matches` | GET | Returns currently live matches across provider formats. |
 | `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures across provider formats with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
-| `/matches/{id}/live` | GET | Compact live summary with current score, run rate, and current batter/bowler rows. |
-| `/matches/{id}/score` | GET | Full scorecard with all innings, complete batting/bowling tables, extras, and fall of wickets. |
+| `/matches/{id}/live` | GET | Compact live summary with current score, run rate, current batter/bowler rows, latest ball commentary, estimated chase probability, and probability graph points where provider ball data is available. |
+| `/matches/{id}/score` | GET | Full scorecard with all innings, complete batting/bowling tables, extras, fall of wickets, latest ball commentary, and estimated chase probability where supported. |
 | `/score?id={match_id}` | GET | Returns legacy score format (used by older bots). |
 | `/score/live?id={match_id}` | GET | Returns detailed live score in a structured format. |
 
@@ -100,6 +100,24 @@ All errors return a consistent JSON structure:
   "message": "No match found with id 12345"
 }
 ```
+
+## Live win probability and ball-by-ball graph
+
+The live and scorecard endpoints include `win_probability`, `ball_by_ball`, and
+`probability_timeline`. Commentary is fetched from Cricbuzz match-centre
+`/api/mcenter/comm/{match_id}` and is best-effort; the scorecard remains available
+if commentary is unavailable. Ball events are normalized with a stable event ID
+when the provider supplies enough information. The probability timeline only
+adds a point when commentary includes a cumulative innings score and wickets;
+it never treats a single-ball run value as the innings total.
+
+`win_probability` is explicitly marked `estimated` and currently applies to
+limited-overs chases with a known target, innings, team names, and legal-ball
+count. Test matches, unsupported formats, or incomplete data return `null` rather
+than a fabricated probability. First-innings estimates use a conservative format
+baseline and are especially low-confidence. The current lightweight
+model is low-confidence and is not an official Cricbuzz prediction or a
+statistically calibrated forecast.
 
 ## BigDaddy score push (optional)
 
