@@ -445,7 +445,8 @@ def fetch_cricbuzz_match_json(match_id):
     url = f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
     commentary_url = f"{Config.CRICBUZZ_URL}/api/mcenter/comm/{match_id}"
     scorecard, error = fetch_json(url)
-    if scorecard is None:        logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
+    if scorecard is None:
+        logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
     # Cricbuzz's match-centre commentary feed includes the latest delivery events.
@@ -594,7 +595,8 @@ def extract_match_format(title, metadata=None):
             value = metadata.get(key)
             if isinstance(value, str) and value.strip():
                 normalized = value.strip().upper()
-                if "TEST" in normalized:                    return "TEST"
+                if "TEST" in normalized:
+                    return "TEST"
                 if "FIRST" in normalized or "FOUR DAY" in normalized:
                     return "FIRST_CLASS"
                 return normalized
@@ -743,7 +745,8 @@ def extract_live_matches(soup, schedule_mode=False):
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
         team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
         teams = [name for name in (team1, team2) if name]
-        if len(teams) < 2:            card = anchor
+        if len(teams) < 2:
+            card = anchor
             for _ in range(5):
                 if card is None:
                     break
