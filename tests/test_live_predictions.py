@@ -82,5 +82,5 @@ class LivePredictionTests(unittest.TestCase):
         self.assertEqual(points[0]["over"], 5)
 
 
-if __tests__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
