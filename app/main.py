@@ -133,12 +133,29 @@ def set_live_match_ids(match_ids):
 
 
 def get_polled_match_detail(match_id):
-    """Serve the latest provider snapshot; fetch synchronously only on first miss."""
+    """Return one shared score snapshot to every endpoint for a match.
+
+    Cache the first synchronous fetch as well as background-poller refreshes.
+    This prevents the live, scorecard, and legacy routes from independently
+    scraping Cricbuzz and returning different balls/overs for the same poll.
+    """
+    normalized_id = int(match_id)
     with _live_score_snapshots_lock:
-        snapshot = _live_score_snapshots.get(int(match_id))
+        snapshot = _live_score_snapshots.get(normalized_id)
     if snapshot:
         return snapshot[0], snapshot[1], snapshot[2]
-    return fetch_match_detail(int(match_id))
+
+    result = fetch_match_detail(normalized_id)
+    soup, data, error = result
+    if soup is not None and data:
+        with _live_score_snapshots_lock:
+            # Another request may have populated the snapshot while this
+            # request was fetching. Prefer the already-published shared value.
+            existing = _live_score_snapshots.get(normalized_id)
+            if existing:
+                return existing[0], existing[1], existing[2]
+            _live_score_snapshots[normalized_id] = (soup, data, error, time.monotonic())
+    return result
 
 
 def _live_score_poll_loop():
@@ -710,7 +727,7 @@ def create_app():
         except ValueError:
             return json_error_response()
 
-        soup, data, error = fetch_match_detail(match_id_int)
+        soup, data, error = get_polled_match_detail(match_id_int)
         
         def fallback_response():
             return jsonify({
