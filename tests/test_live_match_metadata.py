@@ -232,7 +232,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
 
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["status"], "Upcoming")
-        self.assertEqual(matches[0]["match_date"], "2026-12-21")
+        self.assertEqual(matches[0]["match_date"], future_day.isoformat())
         self.assertEqual(matches[0]["match_format"], "TEST")
 
     def test_future_schedule_timestamp_overrides_stale_live_badge(self):
