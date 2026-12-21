@@ -1,27 +1,101 @@
 # Cricket API
 
-A production-ready API that scrapes live cricket data from Cricbuzz and returns clean JSON for live matches, scorecards, and player statistics.
+A production‑ready API that scrapes live cricket data from Cricbuzz.  
+Returns clean JSON for live matches, scorecards, and player statistics – compatible with Telegram bots and other applications.
 
 ## Features
 
-- Live matches across provider formats.
-- Upcoming fixtures across provider formats.
-- Detailed match scorecards.
-- In-memory fixture caching and bounded concurrent score polling.
-- Optional signed score-change webhook delivery to BigDaddy.
+- **Live matches** – currently live matches across all formats exposed by the provider.
+- **Upcoming fixtures** – paginated upcoming fixtures across all formats exposed by the provider; coverage depends on Cricbuzz homepage listings.
+- **Match score** – detailed scorecard for a given match ID.
+- **Lightning fast** – in‑memory caching reduces load on Cricbuzz.
+- **No environment variables** – everything is hardcoded; deploy anywhere.
+- **Professional error handling** – graceful degradation with meaningful error messages.
+- **CORS enabled** – can be called from any frontend.
 
 ## Endpoints
 
 | Endpoint | Method | Description |
-|---|---|---|
+|----------|--------|-------------|
 | `/` | GET | API information and available endpoints. |
-| `/health` | GET | Health check. |
-| `/live-matches` | GET | Currently live matches. |
-| `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures. |
-| `/matches/{id}/live` | GET | Detailed live score. |
-| `/matches/{id}/score` | GET | Detailed scorecard. |
-| `/score?id={id}` | GET | Legacy score response. |
-| `/score/live?id={id}` | GET | Legacy live score response. |
+| `/health` | GET | Health check with uptime and version. |
+| `/live-matches` | GET | Returns currently live matches across provider formats. |
+| `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures across provider formats with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
+| `/score?id={match_id}` | GET | Returns legacy score format (used by older bots). |
+| `/score/live?id={match_id}` | GET | Returns detailed live score in a structured format. |
+
+### Example Requests
+
+```bash
+curl https://your-domain.vercel.app/live-matches
+curl 'https://your-domain.vercel.app/upcoming-matches?page=1&per_page=20'
+curl https://your-domain.vercel.app/score?id=139318
+curl https://your-domain.vercel.app/score/live?id=139318
+```
+
+Deployment
+
+1. Vercel (Recommended)
+
+· Push this repository to GitHub.
+· Import the project on Vercel.
+· No environment variables needed – just deploy.
+
+2. Docker
+
+```bash
+docker build -t cricket-api .
+docker run -p 8000:8000 cricket-api
+```
+
+Or using docker‑compose:
+
+```bash
+docker-compose up -d
+```
+
+3. VPS / Bare Metal
+
+· Install Python 3.11+ and pip.
+· Clone the repository.
+· Install dependencies: pip install -r requirements.txt
+· Run with Gunicorn: gunicorn wsgi:app --bind 0.0.0.0:8000
+
+Project Structure
+
+```
+cricket-api/
+├── app/                # Application package
+│   ├── __init__.py
+│   ├── config.py       # Configuration (hardcoded)
+│   ├── main.py         # Flask app and routes
+│   ├── scraper.py      # Web scraping logic
+│   └── utils.py        # Helpers (logging, responses)
+├── wsgi.py             # Entry point for WSGI servers
+├── vercel.json         # Vercel deployment config
+├── requirements.txt    # Python dependencies
+├── Dockerfile          # Container definition
+├── docker-compose.yml  # Compose for local development
+├── .gitignore          # Standard Python gitignore
+└── README.md           # This file
+```
+
+Caching
+
+Live fixture discovery reuses a successful scrape for 3 seconds and serializes concurrent cache misses, avoiding duplicate homepage requests. Live score endpoints remain independently fetched for fresher score data.
+
+Error Handling
+
+All errors return a consistent JSON structure:
+
+```json
+{
+  "success": false,
+  "code": 404,
+  "error": "NOT_FOUND",
+  "message": "No match found with id 12345"
+}
+```
 
 ## BigDaddy score push (optional)
 
@@ -34,8 +108,27 @@ The provider continues polling Cricbuzz internally. It sends a signed HTTP POST 
 
 Do not commit the webhook secret or paste it into source control.
 
-## Deployment
+License
 
-Install dependencies with `pip install -r requirements.txt`, then run `gunicorn wsgi:app --bind 0.0.0.0:$PORT`.
+MIT – feel free to use and modify.
+```
+Copyright (c) 2026
 
-The project is MIT licensed.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
