@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -52,18 +53,20 @@ def _push_score_when_changed(match_id, *args, **kwargs):
         return result
 
     payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
-    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    encoded_payload = base64.b64encode(body).decode("ascii")
+    envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
+    digest = hashlib.sha256(body).hexdigest()
     if _last_pushed_hashes.get(str(match_id)) == digest:
         return result
 
     timestamp = str(int(time.time()))
-    signed = (timestamp + "." + body).encode("utf-8")
+    signed = (timestamp + "." + encoded_payload).encode("ascii")
     signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
     try:
         response = requests.post(
             webhook_url,
-            data=body.encode("utf-8"),
+            data=envelope.encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
                 "X-Cricket-Timestamp": timestamp,
