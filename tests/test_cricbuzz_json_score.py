@@ -267,6 +267,9 @@ class CricbuzzJsonScoreTests(unittest.TestCase):
         self.assertEqual(len(innings["bowling"]), 2)
         self.assertEqual(innings["extras_detail"]["leg_byes"], 3)
         self.assertEqual(innings["extras_detail"]["wides"], 3)
+        self.assertEqual(innings["legal_balls"], 226)
+        self.assertEqual(data["extras"]["total"], 6)
+        self.assertEqual(data["fall_of_wickets"], innings["fall_of_wickets"])
         self.assertEqual(innings["fall_of_wickets"][0], {
             "wicket": 1, "batter": "Realeanna Grimmond", "score": 19, "overs": 3.4
         })
