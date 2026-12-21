@@ -895,7 +895,8 @@ def extract_start_time_from_match_page(soup):
     for item in info_items:
         text = item.get_text(" ", strip=True)
         if 'Date & Time' in text or 'Start Time' in text:
-            time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)            if time_match:
+            time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)
+            if time_match:
                 return time_match.group(1)
 
     time_pattern = re.compile(r'\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL', re.I)
