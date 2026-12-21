@@ -116,6 +116,7 @@ _live_match_ids = []
 _live_match_ids_lock = Lock()
 _live_score_snapshots = {}
 _live_score_snapshots_lock = Lock()
+_live_score_fetch_locks = {}
 _poller_start_lock = Lock()
 _poller_started = False
 
@@ -142,20 +143,25 @@ def get_polled_match_detail(match_id):
     normalized_id = int(match_id)
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
+        fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
     if snapshot:
         return snapshot[0], snapshot[1], snapshot[2]
 
-    result = fetch_match_detail(normalized_id)
-    soup, data, error = result
-    if soup is not None and data:
+    # Single-flight the initial cache miss per match. Requests for different
+    # matches remain independent and the global snapshot lock is never held
+    # while waiting on Cricbuzz.
+    with fetch_lock:
         with _live_score_snapshots_lock:
-            # Another request may have populated the snapshot while this
-            # request was fetching. Prefer the already-published shared value.
-            existing = _live_score_snapshots.get(normalized_id)
-            if existing:
-                return existing[0], existing[1], existing[2]
-            _live_score_snapshots[normalized_id] = (soup, data, error, time.monotonic())
-    return result
+            snapshot = _live_score_snapshots.get(normalized_id)
+        if snapshot:
+            return snapshot[0], snapshot[1], snapshot[2]
+
+        result = fetch_match_detail(normalized_id)
+        soup, data, error = result
+        if soup is not None and data:
+            with _live_score_snapshots_lock:
+                _live_score_snapshots[normalized_id] = (soup, data, error, time.monotonic())
+        return result
 
 
 def _live_score_poll_loop():
