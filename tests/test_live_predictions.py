@@ -48,6 +48,20 @@ class LivePredictionTests(unittest.TestCase):
         self.assertEqual(events[0]["event_id"], "e1")
         self.assertEqual(events[0]["match_id"], 123)
 
+    def test_cricbuzz_comwrapper_extracts_cumulative_score(self):
+        payload = {"comwrapper": [{
+            "commentary": {
+                "commtxt": "FOUR", "overnum": 5, "ballnbr": 2,
+                "batteamscore": "42/1", "inningsid": 2,
+                "timestamp": 1700000000000,
+            }
+        }]}
+        events = extract_ball_events(payload, 321)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["runs"], 42)
+        self.assertEqual(events[0]["wickets"], 1)
+        self.assertEqual(events[0]["over"], 5)
+        self.assertEqual(events[0]["ball"], 2)
     def test_timeline_uses_only_cumulative_ball_scores(self):
         innings = [{"innings_number": 2, "batting_team": "A", "bowling_team": "B",
                     "runs": 40, "wickets": 1, "overs": 5.0, "legal_balls": 30, "target": 150}]
