@@ -116,8 +116,9 @@ def extract_ball_events(payload, match_id=None):
         text = raw.get("commText") or raw.get("commentary") or raw.get("text") or raw.get("comment")
         over = raw.get("overNumber", raw.get("over", raw.get("over_num")))
         ball = raw.get("ballNumber", raw.get("ball", raw.get("ball_num")))
-        runs = raw.get("totalRuns", raw.get("runs", raw.get("scoreRuns")))
-        wickets = raw.get("wickets", raw.get("wicketCount"))
+        cumulative_runs = raw.get("cumulativeRuns", raw.get("scoreAfter", raw.get("teamScore")))
+        ball_runs = raw.get("totalRuns", raw.get("runs", raw.get("run")))
+        wickets = raw.get("wicketsAfter", raw.get("wicketCount"))
         event = {
             "match_id": match_id,
             "innings": raw.get("inningsNumber", raw.get("innings", raw.get("inning"))),
@@ -126,7 +127,8 @@ def extract_ball_events(payload, match_id=None):
             "text": str(text).strip() if text else None,
             "batter": raw.get("batsmanName") or raw.get("batter"),
             "bowler": raw.get("bowlerName") or raw.get("bowler"),
-            "runs": runs if isinstance(runs, (int, float)) else None,
+            "ball_runs": ball_runs if isinstance(ball_runs, (int, float)) else None,
+            "runs": cumulative_runs if isinstance(cumulative_runs, (int, float)) else None,
             "wickets": wickets if isinstance(wickets, (int, float)) else None,
             "timestamp": raw.get("timestamp") or raw.get("eventTime"),
             "event_id": raw.get("eventId") or raw.get("id"),
