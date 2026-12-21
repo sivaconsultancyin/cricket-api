@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone, timedelta
 from unittest.mock import patch
 
 from app.main import create_app, clear_schedule_cache
@@ -14,12 +15,15 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     def test_uses_full_schedule_page_and_keeps_query_pagination_distinct(
         self, fetch_page, extract_live_matches
     ):
+        now = datetime.now(timezone.utc)
+        first_future = (now + timedelta(days=1)).isoformat()
+        second_future = (now + timedelta(days=2)).isoformat()
         fetch_page.return_value = (object(), None)
         extract_live_matches.return_value = [
             {"id": 1, "teams": ["A", "B"], "title": "A vs B", "status": "upcoming",
-             "match_format": "TEST", "start_time": "2026-12-21T00:00:00+00:00"},
+             "match_format": "TEST", "start_time": first_future},
             {"id": 2, "teams": ["C", "D"], "title": "C vs D", "status": "upcoming",
-             "match_format": "T20", "start_time": "2026-12-22T00:00:00+00:00"},
+             "match_format": "T20", "start_time": second_future},
         ]
 
         first = self.client.get("/upcoming-matches?page=1&per_page=1")
@@ -40,10 +44,12 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
     def test_rejects_past_incomplete_and_result_fixtures(self, fetch_page, extract_live_matches):
+        future_start = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        past_start = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
         fetch_page.return_value = (object(), None)
         extract_live_matches.return_value = [
             {"id": 10, "teams": ["A", "B"], "title": "A vs B", "status": "upcoming",
-             "match_format": "TEST", "start_time": "2026-12-21T00:00:00+00:00"},
+             "match_format": "TEST", "start_time": future_start},
             {"id": 11, "teams": [], "title": "Unknown fixture", "status": "upcoming",
              "match_format": "T20", "start_time": "2026-12-22T00:00:00+00:00"},
             {"id": 12, "teams": ["C", "D"], "title": "C vs D", "status": "upcoming",
@@ -51,7 +57,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             {"id": 13, "teams": ["E", "F"], "title": "E vs F - E Won", "status": "upcoming",
              "match_format": "LIST_A", "start_time": "2026-12-23T00:00:00+00:00"},
             {"id": 14, "teams": ["G", "H"], "title": "G vs H", "status": "upcoming",
-             "match_format": "ODI", "start_time": "2026-12-19T00:00:00+00:00"},
+             "match_format": "ODI", "start_time": past_start},
         ]
 
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
