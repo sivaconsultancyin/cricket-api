@@ -88,5 +88,26 @@ cricket_main.fetch_match_detail = _push_score_when_changed
 # Render runs one Gunicorn worker; start the provider poller once per process.
 cricket_main.start_live_score_poller()
 
+
+def _discover_live_matches_loop():
+    """Keep the provider poller's match list fresh without backend GET polling."""
+    while True:
+        try:
+            with app.test_client() as client:
+                response = client.get("/live-matches")
+                if response.status_code >= 500:
+                    logger.warning("Live-match discovery returned HTTP %s", response.status_code)
+        except Exception:
+            logger.exception("Live-match discovery failed")
+        time.sleep(15)
+
+
+# In push mode the provider owns live-match discovery and score polling.
+if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
+    from threading import Thread
+    Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+    logger.info("BigDaddy webhook mode enabled; provider owns live-match discovery")
+
+
 if __name__ == "__main__":
     app.run()

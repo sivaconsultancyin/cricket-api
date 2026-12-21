@@ -104,7 +104,7 @@ Set these environment variables on the Cricket API service:
 - `BIGDADDY_WEBHOOK_URL=https://<bigdaddy-backend>/api/cricket/providers/blacff07/webhook`
 - `BIGDADDY_WEBHOOK_SECRET=<same-random-secret-configured-on-BigDaddy>`
 
-The provider continues polling Cricbuzz internally. It sends a signed HTTP POST to BigDaddy only when a match's normalized score payload changes. The request includes `X-Cricket-Timestamp` and `X-Cricket-Signature: sha256=<hex>`. BigDaddy verifies the HMAC-SHA256 signature and timestamp before accepting the event. Failed deliveries are retried on the next score poll. If either variable is absent, webhook delivery is disabled and existing GET endpoints continue to work.
+The provider continues polling Cricbuzz internally. It sends a signed HTTP POST to BigDaddy only when a match's normalized score payload changes. In this mode, the provider discovers the live-match list every 15 seconds and refreshes known live scores on its existing three-second poller; BigDaddy disables its own 3.5-second score GET loop. The request includes `X-Cricket-Timestamp` and `X-Cricket-Signature: sha256=<hex>`. BigDaddy verifies the HMAC-SHA256 signature and timestamp before accepting the event. Failed deliveries are retried on the next score poll. If either variable is absent, webhook delivery is disabled and existing GET endpoints continue to work.
 
 Do not commit the webhook secret or paste it into source control.
 
