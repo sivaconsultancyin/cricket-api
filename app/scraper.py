@@ -101,7 +101,7 @@ def fetch_json(url):
             except ValueError:
                 payload = None
 
-            if isinstance(payload, dict):
+            if isinstance(payload, (dict, list)):
                 return payload, None
 
             # Cricbuzz sometimes answers with an empty body or an HTML block/
@@ -147,7 +147,6 @@ def _as_number(value, cast=float):
         return cast(value)
     except (TypeError, ValueError, OverflowError):
         return None
-
 
 def _first(mapping, *keys):
     if not isinstance(mapping, dict):
@@ -297,8 +296,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             target = _as_number(_first(details, "target", "targetRuns") or _first(card, "target", "targetRuns"), int)
             if runs is not None and wickets is not None and batting_team:
                 innings_scores.append({
-                    "innings_number": int(innings_number),
-                    "batting_team": clean_team_name(str(batting_team)),
+                    "innings_number": int(innings_number),                    "batting_team": clean_team_name(str(batting_team)),
                     "bowling_team": clean_team_name(str(bowling_team)) if bowling_team else None,
                     "runs": runs,
                     "wickets": wickets,
@@ -447,8 +445,7 @@ def fetch_cricbuzz_match_json(match_id):
     url = f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
     commentary_url = f"{Config.CRICBUZZ_URL}/api/mcenter/comm/{match_id}"
     scorecard, error = fetch_json(url)
-    if scorecard is None:
-        logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
+    if scorecard is None:        logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
     # Cricbuzz's match-centre commentary feed includes the latest delivery events.
@@ -597,8 +594,7 @@ def extract_match_format(title, metadata=None):
             value = metadata.get(key)
             if isinstance(value, str) and value.strip():
                 normalized = value.strip().upper()
-                if "TEST" in normalized:
-                    return "TEST"
+                if "TEST" in normalized:                    return "TEST"
                 if "FIRST" in normalized or "FOUR DAY" in normalized:
                     return "FIRST_CLASS"
                 return normalized
@@ -747,8 +743,7 @@ def extract_live_matches(soup, schedule_mode=False):
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
         team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
         teams = [name for name in (team1, team2) if name]
-        if len(teams) < 2:
-            card = anchor
+        if len(teams) < 2:            card = anchor
             for _ in range(5):
                 if card is None:
                     break
@@ -897,8 +892,7 @@ def extract_start_time_from_match_page(soup):
     for item in info_items:
         text = item.get_text(" ", strip=True)
         if 'Date & Time' in text or 'Start Time' in text:
-            time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)
-            if time_match:
+            time_match = re.search(r'(\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL)', text, re.I)            if time_match:
                 return time_match.group(1)
 
     time_pattern = re.compile(r'\d{1,2}:\d{2}\s*(?:AM|PM).*?LOCAL', re.I)
@@ -1047,8 +1041,7 @@ def extract_batting(soup):
     
     return unique
 
-def extract_bowling(soup):
-    """Extract bowling stats from scorecard."""
+def extract_bowling(soup):    """Extract bowling stats from scorecard."""
     bowling = []
     all_rows = soup.find_all('div', class_='cb-scrd-itms')
     
