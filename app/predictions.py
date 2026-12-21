@@ -24,76 +24,82 @@ def _clamp(value, low=0.0, high=100.0):
 
 
 def estimate_chase_probability(teams, innings, current_score, match_format=None):
-    """Estimate a limited-overs chase probability from the current innings state.
-
-    The lightweight logistic model is deliberately labelled estimated. Test matches,
-    first innings, unknown targets, and incomplete score states return None rather
-    than presenting unsupported precision.
-    """
+    """Estimate limited-overs win probability; never imply an official forecast."""
     if not isinstance(teams, list) or len(teams) != 2 or not isinstance(innings, list) or not innings:
         return None
     fmt = str(match_format or "").strip().lower()
-    if fmt and not any(token in fmt for token in ("t20", "odi", "one day", "50 over", "list a")):
+    if not any(token in fmt for token in ("t20", "odi", "one day", "50 over", "list a")):
         return None
     latest = innings[-1] if isinstance(innings[-1], dict) else {}
-    target = latest.get("target")
     score = current_score if isinstance(current_score, dict) else {}
     runs = score.get("runs", latest.get("runs"))
     wickets = score.get("wickets", latest.get("wickets"))
     overs = score.get("overs", latest.get("overs"))
-    if not isinstance(target, (int, float)) or not isinstance(runs, (int, float)) or not isinstance(wickets, (int, float)):
-        return None
-    if target <= 0 or runs < 0 or wickets < 0 or wickets > 10:
-        return None
     batting_team = score.get("team") or latest.get("batting_team")
     bowling_team = latest.get("bowling_team")
-    if not batting_team or not bowling_team:
+    if not isinstance(runs, (int, float)) or not isinstance(wickets, (int, float)):
         return None
-    total_balls = 120 if "t20" in fmt else 300 if fmt else None
-    if total_balls is None:
+    if not batting_team or not bowling_team or wickets < 0 or wickets > 10 or runs < 0:
         return None
+    total_balls = 120 if "t20" in fmt else 300
     balls_bowled = latest.get("legal_balls")
     if not isinstance(balls_bowled, int):
         balls_bowled = overs_to_balls(overs)
-    if balls_bowled is None:
+    if balls_bowled is None or balls_bowled > total_balls:
         return None
     balls_remaining = max(0, total_balls - balls_bowled)
-    runs_needed = max(0, int(target - runs))
-    if runs >= target:
-        batting_pct = 100.0
-    elif wickets >= 10 or balls_remaining == 0:
-        batting_pct = 0.0
-    else:
-        required_rate = runs_needed * 6.0 / balls_remaining
-        current_rate = (runs * 6.0 / balls_bowled) if balls_bowled > 0 else 0.0
+    target = latest.get("target")
+    if isinstance(target, (int, float)):
+        runs_needed = max(0, int(target - runs))
+        if runs >= target:
+            batting_pct = 100.0
+        elif wickets >= 10 or balls_remaining == 0:
+            batting_pct = 0.0
+        else:
+            required_rate = runs_needed * 6.0 / balls_remaining
+            current_rate = (runs * 6.0 / balls_bowled) if balls_bowled > 0 else 0.0
+            wickets_in_hand = 10 - int(wickets)
+            logit = (
+                0.62 * (current_rate - required_rate)
+                + 0.19 * (wickets_in_hand - 5)
+                + 0.018 * (balls_remaining - 60)
+            )
+            batting_pct = _clamp(100.0 / (1.0 + pow(2.718281828, -max(-20.0, min(20.0, logit)))))
+        model = "limited_overs_chase_v1"
+        required_rate = round(runs_needed * 6.0 / balls_remaining, 2) if balls_remaining else 0.0
+    elif (latest.get("innings_number") in (1, "1")) and balls_bowled < total_balls:
+        # First-innings estimate compares a conservative projected total with a
+        # format baseline. This is explicitly low-confidence and not calibrated.
+        par_score = 170.0 if "t20" in fmt else 270.0
+        uncertainty = 24.0 if "t20" in fmt else 36.0
+        current_rate = (runs * 6.0 / balls_bowled) if balls_bowled > 0 else par_score / (total_balls / 6.0)
         wickets_in_hand = 10 - int(wickets)
-        # A smooth heuristic combines rate pressure, wickets in hand and time.
-        # It is intentionally not described as statistically calibrated.
-        logit = (
-            0.62 * (current_rate - required_rate)
-            + 0.19 * (wickets_in_hand - 5)
-            + 0.018 * (balls_remaining - 60)
-        )
+        projected_total = runs + current_rate * (balls_remaining / 6.0) * (0.55 + 0.045 * wickets_in_hand)
+        if balls_bowled == 0:
+            projected_total = par_score
+        logit = (projected_total - par_score) / uncertainty
         batting_pct = _clamp(100.0 / (1.0 + pow(2.718281828, -max(-20.0, min(20.0, logit)))))
+        model = "limited_overs_first_innings_v1"
+        runs_needed = None
+        required_rate = None
+    else:
+        return None
     batting_pct = round(batting_pct, 1)
     bowling_pct = round(100.0 - batting_pct, 1)
-    return {
+    result = {
         "status": "estimated",
-        "model": "limited_overs_chase_v1",
-        "format": match_format or "limited_overs",
+        "model": model,
+        "format": match_format,
         "innings": latest.get("innings_number"),
         "current_batting_team": batting_team,
-        "probabilities": {
-            batting_team: batting_pct,
-            bowling_team: bowling_pct,
-        },
-        "runs_needed": runs_needed,
+        "probabilities": {batting_team: batting_pct, bowling_team: bowling_pct},
         "balls_remaining": balls_remaining,
-        "required_run_rate": round(runs_needed * 6.0 / balls_remaining, 2) if balls_remaining else 0.0,
         "confidence": "low",
     }
-
-
+    if runs_needed is not None:
+        result["runs_needed"] = runs_needed
+        result["required_run_rate"] = required_rate
+    return result
 def extract_ball_events(payload, match_id=None):
     """Normalize ball commentary only when the provider payload actually includes it."""
     if not isinstance(payload, dict):
