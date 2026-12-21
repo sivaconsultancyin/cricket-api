@@ -210,7 +210,6 @@ def _player_rows(raw, kind):
                 "sixes": _as_number(_first(row, "batSixes", "sixes", "6s"), int),
                 "sr": _as_number(_first(row, "batStrikeRate", "strikeRate", "sr"), float),
                 "dismissal": _first(row, "outDesc", "dismissal", "outDescription", "wicketDesc"),
-                "is_out": bool(_first(row, "isOut", "out", "isDismissed")),
             }
         else:
             item = {
