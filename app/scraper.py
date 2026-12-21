@@ -446,12 +446,21 @@ def fetch_cricbuzz_match_json(match_id):
     live-score UI and Cricbuzz frequently returns HTTP 204 for that endpoint.
     """
     url = f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
+    commentary_url = f"{Config.CRICBUZZ_URL}/api/mcenter/comm/{match_id}"
     scorecard, error = fetch_json(url)
     if scorecard is None:
         logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
-    data = parse_cricbuzz_json(match_id, scorecard, scorecard)
+    # Cricbuzz's match-centre commentary feed includes the latest delivery events.
+    # It is optional: retain the scorecard path when the feed is unavailable.
+    commentary, commentary_error = fetch_json(commentary_url)
+    live_payload = dict(scorecard)
+    if isinstance(commentary, dict):
+        live_payload.update(commentary)
+    elif commentary_error:
+        logger.debug("Match %s commentary feed unavailable: %s", match_id, commentary_error)
+    data = parse_cricbuzz_json(match_id, live_payload, scorecard)
     if data and data.get("title"):
         logger.info("Match %s live score parsed from scorecard JSON", match_id)
         return data, None
