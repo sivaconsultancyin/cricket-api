@@ -1045,7 +1045,8 @@ def extract_batting(soup):
     
     return unique
 
-def extract_bowling(soup):    """Extract bowling stats from scorecard."""
+def extract_bowling(soup):
+    """Extract bowling stats from scorecard."""
     bowling = []
     all_rows = soup.find_all('div', class_='cb-scrd-itms')
     
