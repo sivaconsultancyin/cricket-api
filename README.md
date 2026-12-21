@@ -113,8 +113,9 @@ it never treats a single-ball run value as the innings total.
 
 `win_probability` is explicitly marked `estimated` and currently applies to
 limited-overs chases with a known target, innings, team names, and legal-ball
-count. Test matches, first innings, unsupported formats, or incomplete data
-return `null` rather than a fabricated probability. The current lightweight
+count. Test matches, unsupported formats, or incomplete data return `null` rather
+than a fabricated probability. First-innings estimates use a conservative format
+baseline and are especially low-confidence. The current lightweight
 model is low-confidence and is not an official Cricbuzz prediction or a
 statistically calibrated forecast.
 
