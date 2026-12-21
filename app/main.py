@@ -116,6 +116,7 @@ _live_match_ids = []
 _live_match_ids_lock = Lock()
 _live_score_snapshots = {}
 _live_score_snapshots_lock = Lock()
+_live_score_fetch_locks = {}
 _poller_start_lock = Lock()
 _poller_started = False
 
@@ -133,12 +134,34 @@ def set_live_match_ids(match_ids):
 
 
 def get_polled_match_detail(match_id):
-    """Serve the latest provider snapshot; fetch synchronously only on first miss."""
+    """Return one shared score snapshot to every endpoint for a match.
+
+    Cache the first synchronous fetch as well as background-poller refreshes.
+    This prevents the live, scorecard, and legacy routes from independently
+    scraping Cricbuzz and returning different balls/overs for the same poll.
+    """
+    normalized_id = int(match_id)
     with _live_score_snapshots_lock:
-        snapshot = _live_score_snapshots.get(int(match_id))
+        snapshot = _live_score_snapshots.get(normalized_id)
+        fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
     if snapshot:
         return snapshot[0], snapshot[1], snapshot[2]
-    return fetch_match_detail(int(match_id))
+
+    # Single-flight the initial cache miss per match. Requests for different
+    # matches remain independent and the global snapshot lock is never held
+    # while waiting on Cricbuzz.
+    with fetch_lock:
+        with _live_score_snapshots_lock:
+            snapshot = _live_score_snapshots.get(normalized_id)
+        if snapshot:
+            return snapshot[0], snapshot[1], snapshot[2]
+
+        result = fetch_match_detail(normalized_id)
+        soup, data, error = result
+        if soup is not None and data:
+            with _live_score_snapshots_lock:
+                _live_score_snapshots[normalized_id] = (soup, data, error, time.monotonic())
+        return result
 
 
 def _live_score_poll_loop():
@@ -710,7 +733,7 @@ def create_app():
         except ValueError:
             return json_error_response()
 
-        soup, data, error = fetch_match_detail(match_id_int)
+        soup, data, error = get_polled_match_detail(match_id_int)
         
         def fallback_response():
             return jsonify({
