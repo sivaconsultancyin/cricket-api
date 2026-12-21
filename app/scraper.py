@@ -81,7 +81,7 @@ def fetch_page(url):
 # ----------------------------------------------------------------------
 # Cricbuzz match-centre JSON extraction (primary live-score source)
 # ----------------------------------------------------------------------
-def fetch_json(url):
+def fetch_json(url, allow_list=False):
     """Fetch Cricbuzz JSON with a short timeout and bounded transient retries."""
     headers = {
         "User-Agent": get_random_agent(),
@@ -101,7 +101,7 @@ def fetch_json(url):
             except ValueError:
                 payload = None
 
-            if isinstance(payload, (dict, list)):
+            if isinstance(payload, dict) or (allow_list and isinstance(payload, list)):
                 return payload, None
 
             # Cricbuzz sometimes answers with an empty body or an HTML block/
