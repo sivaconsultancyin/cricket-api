@@ -105,6 +105,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     def test_falls_back_to_mobile_all_schedule_when_desktop_has_no_cards(
         self, fetch_page, extract_live_matches
     ):
+        future_start = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
         desktop_soup = object()
         mobile_soup = object()
         fixture = {
@@ -113,7 +114,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             "title": "Australia vs New Zealand, 2nd Test",
             "status": "upcoming",
             "match_format": "TEST",
-            "start_time": "2026-12-21T00:30:00+00:00",
+            "start_time": future_start,
         }
         fetch_page.side_effect = [(desktop_soup, None), (mobile_soup, None)]
         extract_live_matches.side_effect = [[], [fixture]]
