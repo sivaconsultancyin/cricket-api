@@ -925,7 +925,7 @@ def extract_live_matches(soup, schedule_mode=False):
         # readable and prevent multiline log injection.
         teams = item.get("teams") or []
         team_text = " vs ".join(str(team) for team in teams[:2]) or "Unknown teams"
-        title_text = re.sub(r"\\s+", " ", str(item.get("title") or "")).strip()[:160]
+        title_text = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:160]
         logger.info(
             "MATCH_EXTRACTED source=%s id=%s teams=%s format=%s date=%s status=%s title=%s",
             source,
