@@ -13,8 +13,9 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
             None,
         )
         matches = [
-            {"id": 161454, "teams": [], "title": "3rd ODI"},
-            {"id": 167491, "teams": ["Adelaide Strikers", "Sydney Thunder"]},
+            {"id": 161454, "teams": [], "title": "3rd ODI", "status": "Upcoming"},
+            {"id": 167491, "teams": ["Adelaide Strikers", "Sydney Thunder"], "status": "Upcoming"},
+            {"id": 167492, "teams": [], "title": "Completed match", "status": "Completed"},
         ]
 
         result = enrich_missing_team_metadata(matches)
@@ -32,7 +33,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
     @patch("app.main.fetch_match_detail")
     def test_provider_failure_keeps_original_record_without_guessing(self, fetch_detail):
         fetch_detail.return_value = (None, None, "timeout")
-        matches = [{"id": 161454, "teams": [], "title": "3rd ODI"}]
+        matches = [{"id": 161454, "teams": [], "title": "3rd ODI", "status": "Upcoming"}]
 
         result = enrich_missing_team_metadata(matches)
 
@@ -41,9 +42,21 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         fetch_detail.assert_called_once_with(161454)
 
     @patch("app.main.fetch_match_detail")
+    def test_completed_matches_do_not_consume_enrichment_limit(self, fetch_detail):
+        fetch_detail.return_value = (None, None, "timeout")
+        matches = [
+            {"id": 1, "teams": [], "status": "Completed"},
+            {"id": 2, "teams": [], "status": "Upcoming"},
+        ]
+
+        enrich_missing_team_metadata(matches, limit=1)
+
+        fetch_detail.assert_called_once_with(2)
+
+    @patch("app.main.fetch_match_detail")
     def test_enrichment_is_bounded(self, fetch_detail):
         fetch_detail.return_value = (None, None, "timeout")
-        matches = [{"id": index, "teams": []} for index in range(1, 26)]
+        matches = [{"id": index, "teams": [], "status": "Upcoming"} for index in range(1, 26)]
 
         enrich_missing_team_metadata(matches, limit=5)
 
