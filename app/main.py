@@ -34,6 +34,13 @@ def enrich_missing_team_metadata(matches, limit=20):
         match_id = int(match["id"])
         try:
             _, detail, error = fetch_match_detail(match_id)
+            returned_id = (detail or {}).get("match_id")
+            if returned_id is not None and str(returned_id) != str(match_id):
+                logger.warning(
+                    "Missing-team enrichment rejected mismatched provider ID requested=%s returned=%s",
+                    match_id, returned_id
+                )
+                return match_id, None
             teams = (detail or {}).get("teams") or []
             if len(teams) >= 2 and all(str(team).strip() for team in teams[:2]):
                 return match_id, [clean_team_name(team) for team in teams[:2]]
@@ -84,8 +91,28 @@ def fetch_match_detail(match_id, include_start_time=False):
             html_soup, html_error = fetch_page(
                 f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
             )
+            if html_soup is not None:
+                canonical = html_soup.find("link", rel="canonical")
+                og_url = html_soup.find("meta", property="og:url")
+                page_url = (
+                    (canonical.get("href") if canonical else None)
+                    or (og_url.get("content") if og_url else None)
+                    or ""
+                )
+                page_id_match = re.search(
+                    r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\\d+)(?:/|$)",
+                    page_url,
+                    re.I,
+                )
+                if page_id_match and int(page_id_match.group(1)) != int(match_id):
+                    logger.warning(
+                        "Match HTML enrichment rejected mismatched provider ID requested=%s returned=%s",
+                        match_id, page_id_match.group(1)
+                    )
+                    html_soup, html_error = None, "match_id_mismatch"
         if html_soup is not None:
             html_data = extract_match_data(html_soup)
+            html_data["match_id"] = int(match_id)
             if not json_data.get("batting") and html_data.get("batting"):
                 json_data["batting"] = html_data["batting"]
             if not json_data.get("bowling") and html_data.get("bowling"):
@@ -134,7 +161,27 @@ def fetch_match_detail(match_id, include_start_time=False):
             if error in ("timeout", "connection_error"):
                 continue
             continue
+        canonical = soup.find("link", rel="canonical")
+        og_url = soup.find("meta", property="og:url")
+        page_url = (
+            (canonical.get("href") if canonical else None)
+            or (og_url.get("content") if og_url else None)
+            or ""
+        )
+        page_id_match = re.search(
+            r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\\d+)(?:/|$)",
+            page_url,
+            re.I,
+        )
+        if page_id_match and int(page_id_match.group(1)) != int(match_id):
+            logger.warning(
+                "Match HTML fallback rejected mismatched provider ID requested=%s returned=%s",
+                match_id, page_id_match.group(1)
+            )
+            last_error = "match_id_mismatch"
+            continue
         data = extract_match_data(soup)
+        data["match_id"] = int(match_id)
         # Do not stop on a title-only page: later URL variants may contain the
         # scorecard. Keep the first safe title as a graceful unavailable fallback.
         if data.get("title") and title_fallback is None:
