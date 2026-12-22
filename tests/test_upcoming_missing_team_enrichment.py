@@ -7,11 +7,19 @@ from app.main import enrich_missing_team_metadata
 class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
     @patch("app.main.fetch_match_detail")
     def test_missing_teams_are_filled_before_validation(self, fetch_detail):
-        fetch_detail.return_value = (
-            None,
-            {"match_id": 161454, "teams": ["New Zealand Women", "Bangladesh Women"]},
-            None,
-        )
+        def detail(match_id):
+            if match_id == 161454:
+                return (
+                    None,
+                    {"match_id": 161454, "teams": ["New Zealand Women", "Bangladesh Women"]},
+                    None,
+                )
+            return (
+                None,
+                {"match_id": 999999, "teams": ["Wrong Team A", "Wrong Team B"]},
+                None,
+            )
+        fetch_detail.side_effect = detail
         matches = [
             {"id": 161454, "teams": [], "title": "3rd ODI", "status": "Upcoming"},
             {"id": 167491, "teams": ["Adelaide Strikers", "Sydney Thunder"], "status": "Upcoming"},
@@ -28,7 +36,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
             result[1]["teams"],
             ["Adelaide Strikers", "Sydney Thunder"],
         )
-        fetch_detail.assert_called_once_with(161454)
+        self.assertEqual(fetch_detail.call_args_list, [unittest.mock.call(161454), unittest.mock.call(167492)])
 
     @patch("app.main.fetch_match_detail")
     def test_mismatched_provider_match_id_is_rejected(self, fetch_detail):
