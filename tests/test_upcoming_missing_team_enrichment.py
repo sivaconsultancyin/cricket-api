@@ -31,6 +31,21 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         fetch_detail.assert_called_once_with(161454)
 
     @patch("app.main.fetch_match_detail")
+    def test_mismatched_provider_match_id_is_rejected(self, fetch_detail):
+        fetch_detail.return_value = (
+            None,
+            {"match_id": 161443, "teams": ["New Zealand Women", "Bangladesh Women"]},
+            None,
+        )
+        matches = [{"id": 161454, "teams": [], "title": "3rd ODI", "status": "Upcoming"}]
+
+        result = enrich_missing_team_metadata(matches)
+
+        self.assertEqual(result[0]["teams"], [])
+        self.assertEqual(result[0]["title"], "3rd ODI")
+        fetch_detail.assert_called_once_with(161454)
+
+    @patch("app.main.fetch_match_detail")
     def test_provider_failure_keeps_original_record_without_guessing(self, fetch_detail):
         fetch_detail.return_value = (None, None, "timeout")
         matches = [{"id": 161454, "teams": [], "title": "3rd ODI", "status": "Upcoming"}]
