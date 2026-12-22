@@ -20,6 +20,42 @@ from .scraper import (
     clean_team_name
 )
 
+def enrich_missing_team_metadata(matches, limit=20):
+    """Resolve schedule cards with missing teams before upcoming validation."""
+    candidates = [match for match in matches if len(match.get("teams") or []) < 2][:max(0, int(limit))]
+    if not candidates:
+        return matches
+
+    def enrich(match):
+        match_id = int(match["id"])
+        try:
+            _, detail, error = fetch_match_detail(match_id)
+            teams = (detail or {}).get("teams") or []
+            if len(teams) >= 2 and all(str(team).strip() for team in teams[:2]):
+                return match_id, [clean_team_name(team) for team in teams[:2]]
+            if error:
+                logger.debug("Missing-team enrichment failed for match %s: %s", match_id, error)
+        except Exception:
+            logger.exception("Missing-team enrichment raised for match %s", match_id)
+        return match_id, None
+
+    enriched = {}
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [executor.submit(enrich, match) for match in candidates]
+        for future in as_completed(futures):
+            match_id, teams = future.result()
+            if teams:
+                enriched[match_id] = teams
+
+    for match in matches:
+        teams = enriched.get(int(match.get("id", 0)))
+        if teams and len(match.get("teams") or []) < 2:
+            match["teams"] = teams
+            if not match.get("title"):
+                match["title"] = " vs ".join(teams)
+    return matches
+
+
 def fetch_match_detail(match_id, include_start_time=False):
     """Prefer Cricbuzz JSON and enrich missing player rows from match-centre HTML.
 
@@ -522,6 +558,10 @@ def create_app():
         )
         scheduled = []
         rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
+
+        # Enrich team-less schedule cards before the validation loop rejects them.
+        matches = enrich_missing_team_metadata(matches, limit=20)
+
         for match in matches:
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
