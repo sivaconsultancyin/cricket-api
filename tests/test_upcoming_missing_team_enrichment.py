@@ -94,7 +94,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         fetch_detail.assert_called_once_with(161454)
 
     @patch("app.main.fetch_match_detail")
-    def test_completed_matches_do_not_consume_enrichment_limit(self, fetch_detail):
+    def test_unknown_completed_matches_are_also_looked_up_by_id(self, fetch_detail):
         fetch_detail.return_value = (None, None, "timeout")
         matches = [
             {"id": 1, "teams": [], "status": "Completed"},
@@ -103,7 +103,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
 
         enrich_missing_team_metadata(matches, limit=1)
 
-        fetch_detail.assert_called_once_with(2)
+        fetch_detail.assert_called_once_with(1)
 
     @patch("app.main.fetch_match_detail")
     def test_enrichment_is_bounded(self, fetch_detail):
