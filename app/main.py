@@ -100,7 +100,7 @@ def fetch_match_detail(match_id, include_start_time=False):
                     or ""
                 )
                 page_id_match = re.search(
-                    r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\\d+)(?:/|$)",
+                    r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
                     page_url,
                     re.I,
                 )
@@ -169,7 +169,7 @@ def fetch_match_detail(match_id, include_start_time=False):
             or ""
         )
         page_id_match = re.search(
-            r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\\d+)(?:/|$)",
+            r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
             page_url,
             re.I,
         )
