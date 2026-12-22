@@ -663,7 +663,7 @@ def create_app():
         rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
 
         # Enrich team-less schedule cards before the validation loop rejects them.
-        matches = enrich_missing_team_metadata(matches, limit=20)
+        matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
             if str(match.get('status', '')).strip().lower() != 'upcoming':
