@@ -35,20 +35,54 @@ def _match_has_unresolved_teams(match):
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
 
 
+def _normalized_team_label(name):
+    """Normalize team labels for title/team consistency checks."""
+    value = clean_team_name(str(name or ""))
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def _title_team_pair(title):
+    """Return two labels only when a title explicitly names both teams."""
+    value = str(title or "").strip()
+    parts = re.split(r"\s+(?:vs?\.?|versus)\s+", value, maxsplit=1, flags=re.I)
+    if len(parts) != 2:
+        return None
+    pair = [part.strip(" -|,:") for part in parts]
+    if any(not part or _team_name_is_unresolved(part) for part in pair):
+        return None
+    return pair
+
+
+def _title_conflicts_with_teams(match):
+    teams = (match.get("teams") or [])[:2]
+    if len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams):
+        return False
+    title_pair = _title_team_pair(match.get("title"))
+    if not title_pair:
+        return False
+    expected = {_normalized_team_label(team) for team in teams}
+    actual = {_normalized_team_label(team) for team in title_pair}
+    return len(expected) == 2 and len(actual) == 2 and expected != actual
+
+
+def _match_needs_team_title_verification(match):
+    return _match_has_unresolved_teams(match) or _title_conflicts_with_teams(match)
+
+
 def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
-    """Resolve every fixture with missing/placeholder teams using its exact provider ID.
+    """Resolve unresolved teams and explicit team/title conflicts by exact Match ID.
 
     Work is chunked to keep memory and upstream concurrency bounded. A caller
     may pass an explicit limit for tests or a deliberately restricted lookup.
     """
     candidates = []
     for match in matches:
-        if not _match_has_unresolved_teams(match):
+        if not _match_needs_team_title_verification(match):
             continue
         try:
             match_id = int(match["id"])
         except (KeyError, TypeError, ValueError):
-            logger.warning("Skipping team enrichment without a valid match ID: %s", match)
+            logger.warning("Skipping team/title verification without a valid match ID: %s", match)
             continue
         candidates.append((match_id, match))
     if limit is not None:
@@ -63,7 +97,7 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
             returned_id = (detail or {}).get("match_id")
             if returned_id is not None and str(returned_id) != str(match_id):
                 logger.warning(
-                    "Missing-team enrichment rejected mismatched provider ID requested=%s returned=%s",
+                    "Team/title verification rejected mismatched provider ID requested=%s returned=%s",
                     match_id, returned_id
                 )
                 return match_id, None, None
@@ -74,9 +108,9 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
             ):
                 return match_id, [clean_team_name(team) for team in teams[:2]], detail
             if error:
-                logger.debug("Missing-team enrichment failed for match %s: %s", match_id, error)
+                logger.debug("Team/title verification failed for match %s: %s", match_id, error)
         except Exception:
-            logger.exception("Missing-team enrichment raised for match %s", match_id)
+            logger.exception("Team/title verification raised for match %s", match_id)
         return match_id, None, None
 
     enriched = {}
@@ -97,17 +131,40 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
         if not resolved:
             continue
         teams, detail = resolved
-        if _match_has_unresolved_teams(match):
+        previous_teams = (match.get("teams") or [])[:2]
+        previous_pair = {_normalized_team_label(team) for team in previous_teams}
+        verified_pair = {_normalized_team_label(team) for team in teams}
+        teams_conflict = (
+            len(previous_teams) >= 2
+            and all(not _team_name_is_unresolved(team) for team in previous_teams)
+            and previous_pair != verified_pair
+        )
+        if _match_has_unresolved_teams(match) or teams_conflict:
             match["teams"] = teams
+
         detail = detail or {}
-        detail_title = detail.get("title")
         current_title = str(match.get("title") or "").strip()
         title_is_unresolved = (
             not current_title
             or re.search(r"\b(?:unknown|tbc|tbd|to be confirmed)\b", current_title, re.I)
         )
-        if title_is_unresolved:
-            match["title"] = detail_title or " vs ".join(teams)
+        title_conflicts = _title_conflicts_with_teams({**match, "teams": teams})
+        if title_is_unresolved or title_conflicts or teams_conflict:
+            provider_title_pair = _title_team_pair(detail.get("title"))
+            provider_title_matches = (
+                provider_title_pair is not None
+                and {_normalized_team_label(team) for team in provider_title_pair}
+                    == verified_pair
+            )
+            match["title"] = (
+                detail.get("title") if provider_title_matches
+                else " vs ".join(teams)
+            )
+            if title_conflicts or teams_conflict:
+                logger.warning(
+                    "Corrected fixture team/title mismatch using verified Match ID %s",
+                    match_id
+                )
         # Fill missing schedule metadata from the same verified match-centre
         # response; never overwrite values already supplied by the schedule.
         for field in ("match_format", "start_time", "match_date"):
