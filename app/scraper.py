@@ -876,6 +876,20 @@ def extract_live_matches(soup, schedule_mode=False):
             )
             teams = list(dict.fromkeys(team_map[code] for code in codes))[:2]
 
+        team_aliases = {
+            "NZW": "New Zealand Women", "BANW": "Bangladesh Women",
+            "INDW": "India Women", "ENGW": "England Women",
+            "AUSW": "Australia Women", "SAW": "South Africa Women",
+            "PAKW": "Pakistan Women", "SLW": "Sri Lanka Women",
+            "WIW": "West Indies Women", "IREW": "Ireland Women",
+            "ZIMW": "Zimbabwe Women", "AFGW": "Afghanistan Women",
+            "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
+            "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
+            "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
+            "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
+        }
+        teams = [team_aliases.get(str(name).strip().upper(), name) for name in teams]
+
         start_time = _metadata_start_time(metadata)
         match_date = schedule_dates.get(match_id)
         if not match_date and start_time:
