@@ -67,6 +67,58 @@ class UpcomingMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["teams"], ["New Zealand Women", "Bangladesh Women"])
         self.assertEqual(matches[0]["match_format"], "ODI")
 
+
+    def test_bbl_team_abbreviations_expand_to_full_names(self):
+        matches = self.parse("STR vs THU, 12th Match", match_id=12351)
+        self.assertEqual(matches[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
+
+    def test_provider_metadata_bbl_abbreviations_expand_to_full_names(self):
+        import json
+        payload = {
+            "matchInfo": {
+                "matchId": 12354,
+                "team1": {"teamName": "STR"},
+                "team2": {"teamName": "THU"},
+                "startDate": "2026-12-24T08:00:00Z"
+            }
+        }
+        html = (
+            f'<script type="application/json">{json.dumps(payload)}</script>'
+            '<a href="/live-cricket-scores/12354/bbl" title="BBL 21st Match">Match</a>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
+
+    def test_homepage_card_timestamp_populates_match_date(self):
+        timestamp = int(datetime(2026, 12, 23, 9, 30, tzinfo=timezone.utc).timestamp() * 1000)
+        html = (
+            '<div class="match-card">'
+            f'<span class="schedule-date" timestamp="{timestamp}"></span>'
+            '<a href="/live-cricket-scores/12352" title="Adelaide Strikers vs Sydney Thunder">Match</a>'
+            '</div>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["match_date"], "2026-12-23")
+        self.assertEqual(matches[0]["start_time"], "2026-12-23T09:30:00+00:00")
+
+    def test_embedded_metadata_iso_start_date_populates_match_date(self):
+        import json
+        payload = {
+            "matchInfo": {
+                "matchId": 12353,
+                "team1": {"teamFullName": "Adelaide Strikers"},
+                "team2": {"fullName": "Sydney Thunder"},
+                "startDate": "2026-12-24T08:00:00Z"
+            }
+        }
+        html = (
+            f'<script type="application/json">{json.dumps(payload)}</script>'
+            '<a href="/live-cricket-scores/12353/bbl" title="BBL 20th Match">Match</a>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
+        self.assertEqual(matches[0]["match_date"], "2026-12-24")
+
     def test_t10_and_franchise_competitions_keep_format_metadata(self):
         html = '<div>SA20 <a href="/live-cricket-scores/12350" title="T10 4th Match">Match</a></div>'
         matches = extract_live_matches(BeautifulSoup(html, "html.parser"))

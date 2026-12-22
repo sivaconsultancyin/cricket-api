@@ -594,22 +594,27 @@ def _homepage_match_metadata(soup, match_id):
 
 def _metadata_team_name(team):
     if isinstance(team, dict):
-        return (team.get("teamName") or team.get("teamFullName") or
-                team.get("fullName") or team.get("name") or
-                team.get("teamSName") or team.get("shortName") or
-                team.get("team_name"))
-    return team if isinstance(team, str) else None
+        value = _first(team, "teamName", "teamFullName", "fullName", "name",
+                       "teamSName", "shortName", "team_name", "teamShortName",
+                       "teamDisplayName", "displayName", "team_name_full")
+        return str(value).strip() if value else None
+    return team.strip() if isinstance(team, str) and team.strip() else None
 
 
 def _metadata_start_time(metadata):
-    if not metadata:
+    if not isinstance(metadata, dict):
         return None
-    value = (_first(metadata, "matchStartTimestamp", "startTimestamp", "matchStartTime",
-                    "startDate", "startTime", "start_time", "matchDate", "match_date", "date"))
+    value = _first(
+        metadata, "matchStartTimestamp", "startTimestamp", "matchStartTime",
+        "startDate", "startTime", "start_time", "matchDate", "match_date",
+        "matchStartDate", "date", "dateTime", "datetime", "timestamp",
+        "start_date", "scheduledStartTime", "scheduledTime"
+    )
+    if isinstance(value, dict):
+        value = _first(value, "timestamp", "date", "dateTime", "datetime", "startTime", "value")
     if value is None:
         return None
     try:
-        # Cricbuzz match-list payloads commonly encode startDate in epoch ms.
         numeric = int(value)
         if numeric > 10_000_000_000:
             return datetime.fromtimestamp(numeric / 1000, tz=timezone.utc).isoformat()
@@ -617,7 +622,22 @@ def _metadata_start_time(metadata):
             return datetime.fromtimestamp(numeric, tz=timezone.utc).isoformat()
     except (TypeError, ValueError, OverflowError, OSError):
         pass
-    return str(value).strip() or None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.isoformat()
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d", "%d %b %Y", "%b %d, %Y", "%d %B %Y", "%B %d, %Y"):
+        try:
+            return datetime.strptime(text, fmt).replace(tzinfo=timezone.utc).isoformat()
+        except ValueError:
+            continue
+    return text
 
 
 def _teams_from_match_title(title):
@@ -868,7 +888,11 @@ def extract_live_matches(soup, schedule_mode=False):
                 "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
                 "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
                 "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
-                "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
+                "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland",
+                "STR": "Adelaide Strikers", "SCO": "Perth Scorchers",
+                "HEA": "Brisbane Heat", "HUR": "Hobart Hurricanes",
+                "STA": "Melbourne Stars", "THU": "Sydney Thunder",
+                "SIX": "Sydney Sixers", "REN": "Melbourne Renegades"
             }
             codes = re.findall(
                 r"\b(" + "|".join(sorted(team_map, key=len, reverse=True)) + r")\b",
@@ -886,7 +910,11 @@ def extract_live_matches(soup, schedule_mode=False):
             "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
             "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
             "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
-            "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
+            "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland",
+            "STR": "Adelaide Strikers", "SCO": "Perth Scorchers",
+            "HEA": "Brisbane Heat", "HUR": "Hobart Hurricanes",
+            "STA": "Melbourne Stars", "THU": "Sydney Thunder",
+            "SIX": "Sydney Sixers", "REN": "Melbourne Renegades"
         }
         teams = [team_aliases.get(str(name).strip().upper(), name) for name in teams]
 
@@ -896,6 +924,35 @@ def extract_live_matches(soup, schedule_mode=False):
             iso_date = re.match(r"^(\d{4}-\d{2}-\d{2})", str(start_time).strip())
             if iso_date:
                 match_date = iso_date.group(1)
+        if not match_date:
+            # Homepage cards can carry their own provider timestamp/date.
+            card = anchor
+            for _ in range(5):
+                if card is None:
+                    break
+                date_elem = (card.find(attrs={"timestamp": True}) or
+                             card.find(attrs={"data-timestamp": True}) or card.find("time"))
+                if date_elem:
+                    raw_date = (date_elem.get("datetime") or date_elem.get("timestamp") or
+                                date_elem.get("data-timestamp") or date_elem.get_text(" ", strip=True))
+                    timestamp_match = re.search(r"\d{10,13}", str(raw_date or ""))
+                    if timestamp_match:
+                        epoch = int(timestamp_match.group(0))
+                        if epoch > 10_000_000_000:
+                            epoch /= 1000
+                        parsed = datetime.fromtimestamp(epoch, tz=timezone.utc)
+                        start_time = start_time or parsed.isoformat()
+                        match_date = parsed.date().isoformat()
+                    elif raw_date:
+                        parsed_time = _metadata_start_time({"date": str(raw_date).strip()})
+                        if parsed_time:
+                            start_time = start_time or parsed_time
+                            iso_date = re.match(r"^(\d{4}-\d{2}-\d{2})", parsed_time)
+                            if iso_date:
+                                match_date = iso_date.group(1)
+                    if match_date:
+                        break
+                card = card.parent
         if not start_time:
             card = anchor
             for _ in range(5):
