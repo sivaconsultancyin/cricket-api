@@ -22,7 +22,11 @@ from .scraper import (
 
 def enrich_missing_team_metadata(matches, limit=20):
     """Resolve schedule cards with missing teams before upcoming validation."""
-    candidates = [match for match in matches if len(match.get("teams") or []) < 2][:max(0, int(limit))]
+    candidates = [
+        match for match in matches
+        if str(match.get("status") or "").strip().lower() == "upcoming"
+        and len(match.get("teams") or []) < 2
+    ][:max(0, int(limit))]
     if not candidates:
         return matches
 
