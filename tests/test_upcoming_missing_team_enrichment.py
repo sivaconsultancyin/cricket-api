@@ -136,7 +136,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         )
         matches = [{
             "id": 167491,
-            "teams": ["Melbourne Renegades", "Sydney Sixers"],
+            "teams": ["Adelaide Strikers", "Sydney Thunder"],
             "title": "Melbourne Renegades vs Sydney Sixers",
             "status": "Upcoming",
         }]
