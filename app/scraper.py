@@ -914,7 +914,35 @@ def extract_live_matches(soup, schedule_mode=False):
 
     unique = {item["id"]: item for item in matches}
     result = list(unique.values())
-    logger.info("Extracted %s unique matches", len(result))
+    source = "schedule" if schedule_mode else "homepage"
+    status_counts = {}
+    for item in result:
+        status = str(item.get("status") or "Unknown").strip() or "Unknown"
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+        # Emit one compact, searchable record per unique provider match.
+        # Normalize whitespace and cap provider-controlled text to keep logs
+        # readable and prevent multiline log injection.
+        teams = item.get("teams") or []
+        team_text = " vs ".join(str(team) for team in teams[:2]) or "Unknown teams"
+        title_text = re.sub(r"\s+", " ", str(item.get("title") or "")).strip()[:160]
+        logger.info(
+            "MATCH_EXTRACTED source=%s id=%s teams=%s format=%s date=%s status=%s title=%s",
+            source,
+            item.get("id"),
+            team_text[:120],
+            item.get("match_format") or "Unknown",
+            item.get("match_date") or item.get("start_time") or "Unknown",
+            status,
+            title_text or "Unknown title",
+        )
+
+    logger.info(
+        "MATCH_EXTRACTION_SUMMARY source=%s total=%s status_distribution=%s",
+        source,
+        len(result),
+        status_counts,
+    )
     return result
 
 def clean_team_name(name):

@@ -250,5 +250,24 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0]["status"], "Upcoming")
 
+    def test_logs_details_for_each_unique_extracted_match(self):
+        html = """
+        <div class="cb-mtch-crd">
+          <a href="/live-cricket-scores/543210/odi">India vs Australia, 1st ODI</a>
+          <span class="cb-text-live">Live</span>
+          <a href="/live-cricket-scores/543210/odi">India vs Australia, 1st ODI</a>
+        </div>
+        """
+        with self.assertLogs("app.scraper", level="INFO") as captured:
+            matches = extract_live_matches(BeautifulSoup(html, "lxml"))
+
+        self.assertEqual(len(matches), 1)
+        match_logs = [line for line in captured.output if "MATCH_EXTRACTED" in line]
+        self.assertEqual(len(match_logs), 1)
+        self.assertIn("id=543210", match_logs[0])
+        self.assertIn("India vs Australia", match_logs[0])
+        self.assertIn("status=Live", match_logs[0])
+        self.assertTrue(any("MATCH_EXTRACTION_SUMMARY" in line for line in captured.output))
+
 if __name__ == "__main__":
     unittest.main()
