@@ -357,6 +357,7 @@ def create_app():
                 '/upcoming-matches?page=1&per_page=20',
                 '/matches/{id}/live',
                 '/matches/{id}/score',
+                '/matches/{id}/graphs?iid=1',
                 '/score?id={id} (legacy)',
                 '/score/live?id={id} (legacy)'
             ]
