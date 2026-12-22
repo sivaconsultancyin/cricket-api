@@ -132,7 +132,7 @@ def fetch_match_detail(match_id, include_start_time=False):
             not json_data.get("batting") or not json_data.get("bowling")
         )
         needs_start_time = include_start_time and not json_data.get("start_time")
-        needs_teams = len(json_data.get("teams") or []) < 2
+        needs_teams = _match_has_unresolved_teams(json_data)
         html_soup = None
         html_error = None
 
@@ -142,6 +142,9 @@ def fetch_match_detail(match_id, include_start_time=False):
             html_soup, html_error = fetch_page(
                 f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
             )
+            if html_soup is not None and not callable(getattr(html_soup, "find", None)):
+                logger.warning("Match %s HTML enrichment returned a non-HTML response", match_id)
+                html_soup, html_error = None, "invalid_html_response"
             if html_soup is not None:
                 canonical = html_soup.find("link", rel="canonical")
                 og_url = html_soup.find("meta", property="og:url")
@@ -211,6 +214,9 @@ def fetch_match_detail(match_id, include_start_time=False):
             last_error = error or last_error
             if error in ("timeout", "connection_error"):
                 continue
+            continue
+        if not callable(getattr(soup, "find", None)):
+            last_error = "invalid_html_response"
             continue
         canonical = soup.find("link", rel="canonical")
         og_url = soup.find("meta", property="og:url")
