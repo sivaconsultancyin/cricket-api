@@ -53,6 +53,25 @@ class UpcomingMatchMetadataTests(unittest.TestCase):
         matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
         self.assertEqual(matches[0]["match_format"], "LIST_A")
 
+    def test_schedule_date_heading_accepts_full_weekday_and_month(self):
+        html = (
+            '<div>Wednesday, December 23, 2026</div>'
+            '<a href="/live-cricket-scores/12348" title="India vs Sri Lanka, 1st T20I">Match</a>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"), schedule_mode=True)
+        self.assertEqual(matches[0]["match_date"], "2026-12-23")
+
+    def test_womens_team_abbreviations_are_expanded_without_guessing(self):
+        html = '<a href="/live-cricket-scores/12349" title="NZW vs BANW, 1st ODI">Match</a>'
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["teams"], ["New Zealand Women", "Bangladesh Women"])
+        self.assertEqual(matches[0]["match_format"], "ODI")
+
+    def test_t10_and_franchise_competitions_keep_format_metadata(self):
+        html = '<div>SA20 <a href="/live-cricket-scores/12350" title="T10 4th Match">Match</a></div>'
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["match_format"], "T10")
+
 
 if __name__ == "__main__":
     unittest.main()

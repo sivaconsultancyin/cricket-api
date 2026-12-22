@@ -1,7 +1,7 @@
 import re
 import json
 from datetime import datetime, timezone
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, parse_qsl, urlencode, urlunparse
 import random
 import time
 import requests
@@ -15,6 +15,15 @@ logger = logging.getLogger(__name__)
 def get_random_agent():
     return random.choice(Config.USER_AGENTS)
 
+
+def _strip_next_data_query(url):
+    """Remove Next.js transport-only _rsc query values from HTML page URLs."""
+    parsed = urlparse(url)
+    query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+             if key.lower() != "_rsc"]
+    return urlunparse(parsed._replace(query=urlencode(query, doseq=True)))
+
+
 def fetch_page(url):
     """Fetch one Cricbuzz HTML page with bounded, same-site redirects.
 
@@ -27,7 +36,7 @@ def fetch_page(url):
         'Accept-Language': 'en-US,en;q=0.5',
         'Cache-Control': 'no-cache'
     }
-    current_url = url
+    current_url = _strip_next_data_query(url)
     visited = set()
     try:
         for hop in range(4):
@@ -36,10 +45,12 @@ def fetch_page(url):
             if parsed.scheme != "https" or not (host == "cricbuzz.com" or host.endswith(".cricbuzz.com")):
                 logger.warning("Blocked non-Cricbuzz or non-HTTPS redirect target: %s", current_url)
                 return None, "redirect_blocked"
-            if current_url in visited:
-                logger.warning("Cricbuzz redirect loop detected for %s", current_url)
+            canonical_url = _strip_next_data_query(current_url)
+            if canonical_url in visited:
+                logger.warning("Cricbuzz redirect loop detected for %s", canonical_url)
                 return None, "redirect_loop"
-            visited.add(current_url)
+            visited.add(canonical_url)
+            current_url = canonical_url
 
             resp = requests.get(
                 current_url,
@@ -52,7 +63,7 @@ def fetch_page(url):
                 if not location or hop >= 3:
                     logger.warning("Cricbuzz redirect limit reached for %s", url)
                     return None, "redirect_limit"
-                current_url = urljoin(current_url, location)
+                current_url = _strip_next_data_query(urljoin(current_url, location))
                 continue
 
             resp.raise_for_status()
@@ -95,6 +106,11 @@ def fetch_json(url, allow_list=False):
             response = requests.get(
                 url, headers=headers, timeout=Config.JSON_REQUEST_TIMEOUT
             )
+            # 204 is an explicit provider response meaning there is no payload.
+            # Retrying it cannot produce a score and only amplifies load/log noise.
+            if response.status_code == 204:
+                logger.debug("Cricbuzz returned HTTP 204 (no content) for %s", url)
+                return None, "no_content"
             response.raise_for_status()
             try:
                 payload = response.json()
@@ -538,7 +554,7 @@ def _walk_match_metadata(value, match_id):
     """Find structured Cricbuzz match metadata embedded in homepage scripts."""
     if isinstance(value, dict):
         info = value.get("matchInfo") if isinstance(value.get("matchInfo"), dict) else value
-        candidate_id = info.get("matchId") or info.get("match_id")
+        candidate_id = info.get("matchId") or info.get("match_id") or info.get("matchID")
         if str(candidate_id or "") == str(match_id):
             return info
         for child in value.values():
@@ -557,7 +573,7 @@ def _homepage_match_metadata(soup, match_id):
     """Read structured match details without issuing per-match HTTP requests."""
     for script in soup.find_all("script"):
         raw = script.string or script.get_text()
-        if not raw or "matchId" not in raw:
+        if not raw or not any(key in raw for key in ("matchId", "match_id", "matchID")):
             continue
         candidates = [raw.strip()]
         # Some server-rendered payloads wrap JSON in a JavaScript assignment.
@@ -578,15 +594,18 @@ def _homepage_match_metadata(soup, match_id):
 
 def _metadata_team_name(team):
     if isinstance(team, dict):
-        return (team.get("teamName") or team.get("name") or
-                team.get("teamSName") or team.get("shortName"))
+        return (team.get("teamName") or team.get("teamFullName") or
+                team.get("fullName") or team.get("name") or
+                team.get("teamSName") or team.get("shortName") or
+                team.get("team_name"))
     return team if isinstance(team, str) else None
 
 
 def _metadata_start_time(metadata):
     if not metadata:
         return None
-    value = metadata.get("startDate") or metadata.get("startTime") or metadata.get("start_time")
+    value = (_first(metadata, "matchStartTimestamp", "startTimestamp", "matchStartTime",
+                    "startDate", "startTime", "start_time", "matchDate", "match_date", "date"))
     if value is None:
         return None
     try:
@@ -670,13 +689,13 @@ def extract_match_format(title, metadata=None):
         return "TEST"
     if re.search(r"\b(first[- ]class|four[- ]day)\b", title or "", flags=re.I):
         return "FIRST_CLASS"
-    match = re.search(r"\b(T20I|T20|ODI|OD)\b", title or "", flags=re.I)
+    match = re.search(r"\b(T20I|T20|T10|ODI|OD)\b", title or "", flags=re.I)
     if match:
         value = match.group(1).upper()
         return "ODI" if value == "OD" else value
     if re.search(r"\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\b", title or "", re.I):
         return "LIST_A"
-    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|hundred)\b", title or "", re.I):
+    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", title or "", re.I):
         return "League/Domestic"
     return None
 
@@ -685,17 +704,29 @@ def _schedule_dates_by_match_id(soup):
     """Associate provider date headings with following schedule match links."""
     dates = {}
     current_date = None
-    heading = re.compile(r"^(?:MON|TUE|WED|THU|FRI|SAT|SUN),?\s+([A-Z]{3})\s+(\d{1,2})\s+(\d{4})$", re.I)
+    heading = re.compile(
+        r"^(?:(?:MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY|MON|TUE|WED|THU|FRI|SAT|SUN),?\s+)?"
+        r"([A-Z]{3,9})\s+(\d{1,2})(?:,?\s+(\d{4}))?$", re.I
+    )
     for node in soup.descendants:
         if isinstance(node, str):
-            value = re.sub(r"\s+", " ", str(node)).strip()
+            value = re.sub(r"\s+", " ", str(node)).strip().strip(" ,")
             found = heading.fullmatch(value)
             if found:
+                month_text, day_text, year_text = found.groups()
                 try:
-                    current_date = datetime.strptime(
-                        f"{found.group(1)} {int(found.group(2))} {int(found.group(3))}",
-                        "%b %d %Y",
-                    ).date().isoformat()
+                    if year_text:
+                        parsed_date = datetime.strptime(
+                            f"{month_text[:3]} {int(day_text)} {int(year_text)}", "%b %d %Y"
+                        ).date()
+                    else:
+                        today = datetime.now(timezone.utc).date()
+                        candidates = [
+                            datetime.strptime(f"{year} {month_text[:3]} {int(day_text)}", "%Y %b %d").date()
+                            for year in (today.year - 1, today.year, today.year + 1)
+                        ]
+                        parsed_date = min(candidates, key=lambda item: abs((item - today).days))
+                    current_date = parsed_date.isoformat()
                 except ValueError:
                     current_date = None
         elif getattr(node, "name", None) == "a":
@@ -826,18 +857,45 @@ def extract_live_matches(soup, schedule_mode=False):
             teams = _teams_from_match_title(raw_title) or _teams_from_match_title(title)
 
         # Abbreviations are a last resort only for ordinary senior teams.
-        if len(teams) < 2 and not re.search(r"\b(women|u19|under.?19|a team|academy)\b", title, re.I):
+        if len(teams) < 2:
             team_map = {
+                "NZW": "New Zealand Women", "BANW": "Bangladesh Women",
+                "INDW": "India Women", "ENGW": "England Women",
+                "AUSW": "Australia Women", "SAW": "South Africa Women",
+                "PAKW": "Pakistan Women", "SLW": "Sri Lanka Women",
+                "WIW": "West Indies Women", "IREW": "Ireland Women",
+                "ZIMW": "Zimbabwe Women", "AFGW": "Afghanistan Women",
                 "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
                 "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
                 "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
                 "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
             }
-            codes = re.findall(r"\b(" + "|".join(team_map) + r")\b", title.upper())
+            codes = re.findall(
+                r"\b(" + "|".join(sorted(team_map, key=len, reverse=True)) + r")\b",
+                title.upper()
+            )
             teams = list(dict.fromkeys(team_map[code] for code in codes))[:2]
+
+        team_aliases = {
+            "NZW": "New Zealand Women", "BANW": "Bangladesh Women",
+            "INDW": "India Women", "ENGW": "England Women",
+            "AUSW": "Australia Women", "SAW": "South Africa Women",
+            "PAKW": "Pakistan Women", "SLW": "Sri Lanka Women",
+            "WIW": "West Indies Women", "IREW": "Ireland Women",
+            "ZIMW": "Zimbabwe Women", "AFGW": "Afghanistan Women",
+            "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
+            "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
+            "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
+            "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
+        }
+        teams = [team_aliases.get(str(name).strip().upper(), name) for name in teams]
 
         start_time = _metadata_start_time(metadata)
         match_date = schedule_dates.get(match_id)
+        if not match_date and start_time:
+            iso_date = re.match(r"^(\d{4}-\d{2}-\d{2})", str(start_time).strip())
+            if iso_date:
+                match_date = iso_date.group(1)
         if not start_time:
             card = anchor
             for _ in range(5):
