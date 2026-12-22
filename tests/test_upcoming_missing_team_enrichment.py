@@ -9,7 +9,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
     def test_missing_teams_are_filled_before_validation(self, fetch_detail):
         fetch_detail.return_value = (
             None,
-            {"teams": ["New Zealand Women", "Bangladesh Women"]},
+            {"match_id": 161454, "teams": ["New Zealand Women", "Bangladesh Women"]},
             None,
         )
         matches = [
@@ -44,6 +44,43 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         self.assertEqual(result[0]["teams"], [])
         self.assertEqual(result[0]["title"], "3rd ODI")
         fetch_detail.assert_called_once_with(161454)
+
+    @patch("app.main.fetch_match_detail")
+    def test_unknown_placeholders_are_enriched_for_every_match_not_just_first_twenty(self, fetch_detail):
+        def detail(match_id):
+            return (
+                None,
+                {"match_id": match_id, "teams": [f"Team {match_id} A", f"Team {match_id} B"]},
+                None,
+            )
+        fetch_detail.side_effect = detail
+        matches = [
+            {"id": index, "teams": ["Unknown", "Unknown"], "title": "Unknown vs Unknown", "status": "Upcoming"}
+            for index in range(1, 26)
+        ]
+
+        result = enrich_missing_team_metadata(matches)
+
+        self.assertEqual(fetch_detail.call_count, 25)
+        self.assertEqual(result[0]["teams"], ["Team 1 A", "Team 1 B"])
+        self.assertEqual(result[-1]["teams"], ["Team 25 A", "Team 25 B"])
+        self.assertEqual(result[0]["title"], "Team 1 A vs Team 1 B")
+
+    @patch("app.main.fetch_match_detail")
+    def test_unknown_teams_are_enriched_for_live_and_completed_statuses_too(self, fetch_detail):
+        fetch_detail.side_effect = lambda match_id: (
+            None, {"match_id": match_id, "teams": ["India", "Australia"]}, None
+        )
+        matches = [
+            {"id": 31, "teams": ["TBC", "TBD"], "status": "Live"},
+            {"id": 32, "teams": ["Unknown", "Sydney Thunder"], "status": "Completed"},
+        ]
+
+        result = enrich_missing_team_metadata(matches)
+
+        self.assertEqual(result[0]["teams"], ["India", "Australia"])
+        self.assertEqual(result[1]["teams"], ["India", "Australia"])
+        self.assertEqual(fetch_detail.call_count, 2)
 
     @patch("app.main.fetch_match_detail")
     def test_provider_failure_keeps_original_record_without_guessing(self, fetch_detail):
