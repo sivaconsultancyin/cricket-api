@@ -308,6 +308,13 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
     if not isinstance(live_payload, dict):
         return None
     header = live_payload.get("matchHeader") or live_payload.get("matchInfo") or {}
+    provider_match_id = _first(header, "matchId", "match_id", "matchID")
+    if provider_match_id is not None and str(provider_match_id) != str(match_id):
+        logger.warning(
+            "Rejected Cricbuzz scorecard ID mismatch requested=%s returned=%s",
+            match_id, provider_match_id
+        )
+        return None
     mini = live_payload.get("miniscore") or live_payload.get("miniScore") or {}
     commentary = live_payload.get("matchCommentary") or {}
     title = _first(header, "matchDescription", "matchDesc", "title")
@@ -498,6 +505,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         else:
             start_time = str(start_time).strip() or None
     return {
+        "match_id": int(match_id),
         "title": str(title) if title else None,
         "teams": teams[:2],
         "status": str(status),
