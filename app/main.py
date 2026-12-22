@@ -20,18 +20,44 @@ from .scraper import (
     clean_team_name
 )
 
-def enrich_missing_team_metadata(matches, limit=20):
-    """Resolve schedule cards with missing teams before upcoming validation."""
-    candidates = [
-        match for match in matches
-        if str(match.get("status") or "").strip().lower() == "upcoming"
-        and len(match.get("teams") or []) < 2
-    ][:max(0, int(limit))]
+def _team_name_is_unresolved(name):
+    """Treat provider placeholders as missing rather than valid team labels."""
+    normalized = re.sub(r"\\s+", " ", str(name or "")).strip().casefold()
+    return not normalized or normalized in {
+        "unknown", "unknown team", "unknown teams", "tbc", "tbd",
+        "to be confirmed", "to be announced", "team 1", "team 2",
+        "home", "away", "n/a", "na", "null", "none",
+    }
+
+
+def _match_has_unresolved_teams(match):
+    teams = match.get("teams") or []
+    return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
+
+
+def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
+    """Resolve every fixture with missing/placeholder teams using its exact provider ID.
+
+    Work is chunked to keep memory and upstream concurrency bounded. A caller
+    may pass an explicit limit for tests or a deliberately restricted lookup.
+    """
+    candidates = []
+    for match in matches:
+        if not _match_has_unresolved_teams(match):
+            continue
+        try:
+            match_id = int(match["id"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning("Skipping team enrichment without a valid match ID: %s", match)
+            continue
+        candidates.append((match_id, match))
+    if limit is not None:
+        candidates = candidates[:max(0, int(limit))]
     if not candidates:
         return matches
 
-    def enrich(match):
-        match_id = int(match["id"])
+    def enrich(candidate):
+        match_id, _match = candidate
         try:
             _, detail, error = fetch_match_detail(match_id)
             returned_id = (detail or {}).get("match_id")
@@ -40,30 +66,46 @@ def enrich_missing_team_metadata(matches, limit=20):
                     "Missing-team enrichment rejected mismatched provider ID requested=%s returned=%s",
                     match_id, returned_id
                 )
-                return match_id, None
+                return match_id, None, None
             teams = (detail or {}).get("teams") or []
-            if len(teams) >= 2 and all(str(team).strip() for team in teams[:2]):
-                return match_id, [clean_team_name(team) for team in teams[:2]]
+            if (
+                len(teams) >= 2
+                and all(not _team_name_is_unresolved(team) for team in teams[:2])
+            ):
+                return match_id, [clean_team_name(team) for team in teams[:2]], detail
             if error:
                 logger.debug("Missing-team enrichment failed for match %s: %s", match_id, error)
         except Exception:
             logger.exception("Missing-team enrichment raised for match %s", match_id)
-        return match_id, None
+        return match_id, None, None
 
     enriched = {}
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = [executor.submit(enrich, match) for match in candidates]
-        for future in as_completed(futures):
-            match_id, teams = future.result()
-            if teams:
-                enriched[match_id] = teams
+    # Process all candidates, not just the first 20. Each chunk is limited to
+    # three concurrent Cricbuzz lookups to protect the Render worker/provider.
+    chunk_size = max(1, int(batch_size))
+    for offset in range(0, len(candidates), chunk_size):
+        chunk = candidates[offset:offset + chunk_size]
+        with ThreadPoolExecutor(max_workers=min(3, len(chunk))) as executor:
+            futures = [executor.submit(enrich, candidate) for candidate in chunk]
+            for future in as_completed(futures):
+                match_id, teams, detail = future.result()
+                if teams:
+                    enriched[match_id] = (teams, detail)
 
-    for match in matches:
-        teams = enriched.get(int(match.get("id", 0)))
-        if teams and len(match.get("teams") or []) < 2:
+    for match_id, match in candidates:
+        resolved = enriched.get(match_id)
+        if not resolved:
+            continue
+        teams, detail = resolved
+        if _match_has_unresolved_teams(match):
             match["teams"] = teams
-            if not match.get("title"):
-                match["title"] = " vs ".join(teams)
+        detail_title = (detail or {}).get("title")
+        current_title = str(match.get("title") or "").strip()
+        if detail_title and (
+            not current_title
+            or re.search(r"\\b(?:unknown|tbc|tbd|to be confirmed)\\b", current_title, re.I)
+        ):
+            match["title"] = detail_title
     return matches
 
 
@@ -480,6 +522,7 @@ def create_app():
         # to protect the free Render worker from an unbounded N+1 scrape.
         from datetime import datetime, timezone, timedelta
         matches = extract_live_matches(soup)
+        matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
             try:
@@ -685,6 +728,13 @@ def create_app():
         def enrich(match):
             match_id = int(match['id'])
             detail_soup, detail, detail_error = fetch_match_detail(match_id, include_start_time=True)
+            returned_id = (detail or {}).get("match_id")
+            if returned_id is not None and str(returned_id) != str(match_id):
+                logger.warning(
+                    "Upcoming metadata lookup rejected mismatched match ID requested=%s returned=%s",
+                    match_id, returned_id
+                )
+                return match_id, None
             if detail_soup is None:
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
