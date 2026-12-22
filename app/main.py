@@ -48,6 +48,9 @@ def _title_team_pair(title):
     if len(parts) != 2:
         return None
     pair = [part.strip(" -|,:") for part in parts]
+    # Cricbuzz appends round/format labels after the second team, e.g.
+    # "South Africa vs England, 1st Test". They are not part of the team name.
+    pair[1] = pair[1].split(",", 1)[0].strip()
     if any(not part or _team_name_is_unresolved(part) for part in pair):
         return None
     return pair
