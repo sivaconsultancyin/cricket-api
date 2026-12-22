@@ -44,10 +44,10 @@ def _safe_site_url(href):
 def _team_names(title):
     if not title:
         return []
-    match = re.search(r"^(.+?)\\s+vs\\s+(.+?)(?:,|$)", title, re.I)
+    match = re.search(r"^(.+?)\s+vs\s+(.+?)(?:,|$)", title, re.I)
     if not match:
         return []
-    return [re.sub(r"\\s+", " ", item).strip() for item in match.groups()]
+    return [re.sub(r"\s+", " ", item).strip() for item in match.groups()]
 
 
 def _match_id_from_url(url):
@@ -65,7 +65,7 @@ def _extract_match_links(soup):
         match_id = _match_id_from_url(url)
         if not match_id:
             continue
-        title = re.sub(r"\\s+", " ", anchor.get_text(" ", strip=True)).strip()
+        title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
         if not title:
             title = (anchor.get("title") or "").strip()
         record = matches.setdefault(match_id, {
