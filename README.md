@@ -23,6 +23,7 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 | `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures across provider formats with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
 | `/matches/{id}/live` | GET | Compact live summary with current score, run rate, current batter/bowler rows, latest ball commentary, estimated chase probability, and probability graph points where provider ball data is available. |
 | `/matches/{id}/score` | GET | Full scorecard with all innings, complete batting/bowling tables, extras, fall of wickets, latest ball commentary, and estimated chase probability where supported. |
+| `/matches/{id}/graphs?iid=1` | GET | Raw Cricbuzz provider graph payloads for overs, ball-by-ball events for the selected innings (`iid=1..4`), and partnerships. Values are passed through; this endpoint does not calculate graph data. |
 | `/score?id={match_id}` | GET | Returns legacy score format (used by older bots). |
 | `/score/live?id={match_id}` | GET | Returns detailed live score in a structured format. |
 
@@ -35,6 +36,7 @@ curl https://your-domain.vercel.app/score?id=139318
 curl https://your-domain.vercel.app/score/live?id=139318
 curl https://your-domain.vercel.app/matches/139318/live
 curl https://your-domain.vercel.app/matches/139318/score
+curl 'https://your-domain.vercel.app/matches/139318/graphs?iid=1'
 ```
 
 Deployment
