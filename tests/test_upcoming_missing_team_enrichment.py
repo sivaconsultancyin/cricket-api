@@ -123,5 +123,75 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         self.assertEqual(fetch_detail.call_count, 5)
 
 
+    @patch("app.main.fetch_match_detail")
+    def test_valid_teams_with_conflicting_title_are_verified_and_corrected(self, fetch_detail):
+        fetch_detail.return_value = (
+            None,
+            {
+                "match_id": 167491,
+                "teams": ["Adelaide Strikers", "Sydney Thunder"],
+                "title": "Adelaide Strikers vs Sydney Thunder, 10th Match",
+            },
+            None,
+        )
+        matches = [{
+            "id": 167491,
+            "teams": ["Melbourne Renegades", "Sydney Sixers"],
+            "title": "Melbourne Renegades vs Sydney Sixers",
+            "status": "Upcoming",
+        }]
+
+        result = enrich_missing_team_metadata(matches)
+
+        self.assertEqual(result[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
+        self.assertEqual(result[0]["title"], "Adelaide Strikers vs Sydney Thunder, 10th Match")
+        fetch_detail.assert_called_once_with(167491)
+
+    @patch("app.main.fetch_match_detail")
+    def test_reverse_title_team_order_is_not_a_mismatch(self, fetch_detail):
+        matches = [{
+            "id": 167491,
+            "teams": ["Adelaide Strikers", "Sydney Thunder"],
+            "title": "Sydney Thunder vs Adelaide Strikers",
+            "status": "Upcoming",
+        }]
+
+        enrich_missing_team_metadata(matches)
+
+        fetch_detail.assert_not_called()
+
+    @patch("app.main.fetch_match_detail")
+    def test_generic_title_does_not_trigger_unnecessary_lookup(self, fetch_detail):
+        matches = [{
+            "id": 167491,
+            "teams": ["Adelaide Strikers", "Sydney Thunder"],
+            "title": "3rd ODI - Final",
+            "status": "Upcoming",
+        }]
+
+        enrich_missing_team_metadata(matches)
+
+        fetch_detail.assert_not_called()
+
+    @patch("app.main.fetch_match_detail")
+    def test_conflicting_title_is_unchanged_when_provider_id_mismatches(self, fetch_detail):
+        fetch_detail.return_value = (
+            None,
+            {"match_id": 167490, "teams": ["Adelaide Strikers", "Sydney Thunder"]},
+            None,
+        )
+        matches = [{
+            "id": 167491,
+            "teams": ["Melbourne Renegades", "Sydney Sixers"],
+            "title": "Melbourne Renegades vs Sydney Sixers",
+            "status": "Upcoming",
+        }]
+
+        result = enrich_missing_team_metadata(matches)
+
+        self.assertEqual(result[0]["teams"], ["Melbourne Renegades", "Sydney Sixers"])
+        self.assertEqual(result[0]["title"], "Melbourne Renegades vs Sydney Sixers")
+
+
 if __name__ == "__main__":
     unittest.main()
