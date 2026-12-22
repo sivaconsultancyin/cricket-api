@@ -22,7 +22,7 @@ from .scraper import (
 
 def _team_name_is_unresolved(name):
     """Treat provider placeholders as missing rather than valid team labels."""
-    normalized = re.sub(r"\\s+", " ", str(name or "")).strip().casefold()
+    normalized = re.sub(r"\s+", " ", str(name or "")).strip().casefold()
     return not normalized or normalized in {
         "unknown", "unknown team", "unknown teams", "tbc", "tbd",
         "to be confirmed", "to be announced", "team 1", "team 2",
@@ -104,7 +104,7 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
         current_title = str(match.get("title") or "").strip()
         title_is_unresolved = (
             not current_title
-            or re.search(r"\\b(?:unknown|tbc|tbd|to be confirmed)\\b", current_title, re.I)
+            or re.search(r"\b(?:unknown|tbc|tbd|to be confirmed)\b", current_title, re.I)
         )
         if title_is_unresolved:
             match["title"] = detail_title or " vs ".join(teams)
