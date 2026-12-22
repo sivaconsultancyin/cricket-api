@@ -91,6 +91,33 @@ class ProviderResilienceTests(unittest.TestCase):
 
     @patch.object(scraper.time, "sleep")
     @patch.object(scraper.requests, "get")
+    def test_fetch_json_does_not_retry_http_204_no_content(self, mock_get, _sleep):
+        empty = requests.Response()
+        empty.status_code = 204
+        empty._content = b""
+        mock_get.return_value = empty
+
+        payload, error = scraper.fetch_json("https://example.test/commentary")
+
+        self.assertIsNone(payload)
+        self.assertEqual(error, "no_content")
+        self.assertEqual(mock_get.call_count, 1)
+
+    @patch.object(scraper.requests, "get")
+    def test_fetch_page_strips_next_rsc_redirect_query(self, mock_get):
+        redirect = requests.Response()
+        redirect.status_code = 302
+        redirect.headers["Location"] = "https://www.cricbuzz.com/cricket-schedule/upcoming-series/all?_rsc=abc123"
+        mock_get.return_value = redirect
+
+        soup, error = scraper.fetch_page("https://www.cricbuzz.com/cricket-schedule/upcoming-series/all")
+
+        self.assertIsNone(soup)
+        self.assertEqual(error, "redirect_loop")
+        self.assertEqual(mock_get.call_count, 1)
+
+    @patch.object(scraper.time, "sleep")
+    @patch.object(scraper.requests, "get")
     def test_fetch_json_rejects_non_object_json(self, mock_get, _sleep):
         response = requests.Response()
         response.status_code = 200
