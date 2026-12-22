@@ -72,6 +72,23 @@ class UpcomingMatchMetadataTests(unittest.TestCase):
         matches = self.parse("STR vs THU, 12th Match", match_id=12351)
         self.assertEqual(matches[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
 
+    def test_provider_metadata_bbl_abbreviations_expand_to_full_names(self):
+        import json
+        payload = {
+            "matchInfo": {
+                "matchId": 12354,
+                "team1": {"teamName": "STR"},
+                "team2": {"teamName": "THU"},
+                "startDate": "2026-12-24T08:00:00Z"
+            }
+        }
+        html = (
+            f'<script type="application/json">{json.dumps(payload)}</script>'
+            '<a href="/live-cricket-scores/12354/bbl" title="BBL 21st Match">Match</a>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        self.assertEqual(matches[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
+
     def test_homepage_card_timestamp_populates_match_date(self):
         timestamp = int(datetime(2026, 12, 23, 9, 30, tzinfo=timezone.utc).timestamp() * 1000)
         html = (
