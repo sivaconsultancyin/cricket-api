@@ -910,7 +910,11 @@ def extract_live_matches(soup, schedule_mode=False):
             "IND": "India", "NZ": "New Zealand", "AUS": "Australia",
             "ENG": "England", "SA": "South Africa", "PAK": "Pakistan",
             "SL": "Sri Lanka", "WI": "West Indies", "BAN": "Bangladesh",
-            "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland"
+            "ZIM": "Zimbabwe", "AFG": "Afghanistan", "IRE": "Ireland",
+            "STR": "Adelaide Strikers", "SCO": "Perth Scorchers",
+            "HEA": "Brisbane Heat", "HUR": "Hobart Hurricanes",
+            "STA": "Melbourne Stars", "THU": "Sydney Thunder",
+            "SIX": "Sydney Sixers", "REN": "Melbourne Renegades"
         }
         teams = [team_aliases.get(str(name).strip().upper(), name) for name in teams]
 
