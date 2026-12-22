@@ -225,6 +225,68 @@ def _player_rows(raw, kind):
     return result
 
 
+def _probability_number(value):
+    """Parse an explicit provider percentage without inventing a forecast."""
+    if isinstance(value, dict):
+        value = _first(value, "percentage", "percent", "probability", "winPercent", "win_percentage", "value")
+    if isinstance(value, str):
+        value = value.strip().replace("%", "")
+    number = _as_number(value, float)
+    if number is None or number < 0 or number > 100:
+        return None
+    return round(number, 1)
+
+
+def _extract_provider_probability(payload, teams):
+    """Find explicitly supplied win probabilities and graph points in nested provider payloads."""
+    probability = None
+    timeline = []
+    probability_keys = {"winprobability", "winprob", "winpercentage", "winpercent", "win_probability", "win_percentage", "win_percent"}
+    normalized_probability_keys = {re.sub(r"[^a-z]", "", key.lower()) for key in probability_keys}
+
+    def walk(node):
+        nonlocal probability, timeline
+        if isinstance(node, dict):
+            for key, value in node.items():
+                normalized = re.sub(r"[^a-z]", "", str(key).lower())
+                if normalized not in normalized_probability_keys:
+                    continue
+                if isinstance(value, list):
+                    if not timeline:
+                        timeline.extend(point for point in value if isinstance(point, dict))
+                elif isinstance(value, dict):
+                    mapped = {}
+                    for team in teams:
+                        raw = _first(value, team, team.lower(), team.upper())
+                        parsed = _probability_number(raw)
+                        if parsed is not None:
+                            mapped[team] = parsed
+                    if len(mapped) == 2:
+                        probability = mapped
+                    elif probability is None:
+                        parsed_values = {str(name): parsed for name, raw in value.items() if (parsed := _probability_number(raw)) is not None}
+                        if parsed_values:
+                            probability = parsed_values
+                else:
+                    parsed = _probability_number(value)
+                    if parsed is not None and probability is None:
+                        probability = parsed
+            if any(key in node for key in ("over", "innings", "team1", "team2")):
+                point = {key: node[key] for key in ("over", "innings", "team1", "team2", "team1_wicket", "team2_wicket") if key in node}
+                for key in ("winPercent", "win_percent", "winProbability", "win_probability"):
+                    if key in node:
+                        point["win_probability"] = node[key]
+                if len(point) > 2 and point not in timeline:
+                    timeline.append(point)
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(payload)
+    return probability, timeline
+
 def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
     """Normalize Cricbuzz match-centre JSON without inventing missing values."""
     if not isinstance(live_payload, dict):
@@ -258,6 +320,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
     current_score = _score_from_miniscore(mini, header)
     match_format = _first(header, "matchFormat", "format", "matchType")
     run_rate = _as_number(_first(mini, "currentRunRate", "runRate", "rr"), float)
+    probability_payload = {"live": live_payload, "scorecard": scorecard_payload if isinstance(scorecard_payload, dict) else {}}
+    win_probability, probability_timeline = _extract_provider_probability(probability_payload, teams)
     batting = []
     bowling = []
     innings_scores = []
@@ -430,6 +494,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
         "current_innings": innings_scores[-1]["innings_number"] if innings_scores else None,
         "innings": innings_scores,
         "run_rate": run_rate,
+        "win_probability": win_probability,
+        "probability_timeline": probability_timeline,
         "batting": batting,
         "bowling": bowling,
         "extras": innings_scores[-1].get("extras_detail") if innings_scores else None,
