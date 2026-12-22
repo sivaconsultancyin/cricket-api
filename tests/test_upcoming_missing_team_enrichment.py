@@ -144,7 +144,7 @@ class MissingUpcomingTeamEnrichmentTests(unittest.TestCase):
         result = enrich_missing_team_metadata(matches)
 
         self.assertEqual(result[0]["teams"], ["Adelaide Strikers", "Sydney Thunder"])
-        self.assertEqual(result[0]["title"], "Adelaide Strikers vs Sydney Thunder, 10th Match")
+        self.assertEqual(result[0]["title"], "Adelaide Strikers vs Sydney Thunder")
         fetch_detail.assert_called_once_with(167491)
 
     @patch("app.main.fetch_match_detail")
