@@ -10,10 +10,10 @@ from markupsafe import escape
 
 from .config import Config
 from .utils import setup_logging, success_response, error_response, json_error_response
-from .predictions import estimate_chase_probability, build_probability_timeline
 from .scraper import (
     fetch_page,
     fetch_cricbuzz_match_json,
+    fetch_json,
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
@@ -148,8 +148,7 @@ def get_polled_match_detail(match_id):
     if snapshot:
         return snapshot[0], snapshot[1], snapshot[2]
 
-    # Single-flight the initial cache miss per match. Requests for different
-    # matches remain independent and the global snapshot lock is never held
+    # Single-flight the initial cache miss per match. Requests for different    # matches remain independent and the global snapshot lock is never held
     # while waiting on Cricbuzz.
     with fetch_lock:
         with _live_score_snapshots_lock:
@@ -448,8 +447,7 @@ def create_app():
                                 **item,
                                 "title": detail.get("title") or item.get("title") or "",
                                 "teams": detail.get("teams") or item.get("teams") or [],
-                                "status": "live",
-                                "start_time": item.get("start_time") or detail.get("start_time"),
+                                "status": "live",                                "start_time": item.get("start_time") or detail.get("start_time"),
                             }
                         except Exception:
                             logger.exception("Long-running Test reconciliation failed")
@@ -599,7 +597,6 @@ def create_app():
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
             return match_id, detail
-
         incomplete = [
             m for m in page_matches
             if len(m.get('teams') or []) < 2 or not m.get('start_time')
@@ -681,8 +678,8 @@ def create_app():
             'run_rate': data.get('run_rate'),
             'match_format': data.get('match_format'),
             'ball_by_ball': data.get('ball_by_ball', []),
-            'win_probability': estimate_chase_probability(data.get('teams', []), data.get('innings', []), data.get('current_score'), data.get('match_format')),
-            'probability_timeline': build_probability_timeline(data.get('ball_by_ball', []), data.get('teams', []), data.get('innings', []), data.get('match_format')),
+            'win_probability': data.get('win_probability'),
+            'probability_timeline': data.get('probability_timeline', []),
             # Live endpoint is intentionally a compact live summary. Full
             # innings, batting/bowling tables, extras and wickets belong to
             # the dedicated /score endpoint.
@@ -722,12 +719,53 @@ def create_app():
             'run_rate': data.get('run_rate'),
             'match_format': data.get('match_format'),
             'ball_by_ball': data.get('ball_by_ball', []),
-            'win_probability': estimate_chase_probability(data.get('teams', []), data.get('innings', []), data.get('current_score'), data.get('match_format')),
-            'probability_timeline': build_probability_timeline(data.get('ball_by_ball', []), data.get('teams', []), data.get('innings', []), data.get('match_format')),
+            'win_probability': data.get('win_probability'),
+            'probability_timeline': data.get('probability_timeline', []),
             'batting': data.get('batting', []),
             'bowling': data.get('bowling', []),
             'extras': data.get('extras'),
             'fall_of_wickets': data.get('fall_of_wickets', []),
+        })
+
+    @app.route('/matches/<int:match_id>/graphs', methods=['GET'])
+    @cache_ttl(20)
+    def match_graphs(match_id):
+        """Return raw graph payloads supplied by Cricbuzz; never calculate chart values."""
+        try:
+            innings_id = int(request.args.get('iid', '1'))
+        except (TypeError, ValueError):
+            return error_response(400, 'INVALID_INNINGS', 'iid must be an integer from 1 to 4')
+        if innings_id < 1 or innings_id > 4:
+            return error_response(400, 'INVALID_INNINGS', 'iid must be an integer from 1 to 4')
+
+        base = f"{Config.CRICBUZZ_URL}/api/mcenter/v1/{match_id}"
+        provider_paths = {
+            'overs': f"{base}/oversGraph",
+            'balls': f"{base}/ballsGraph?iid={innings_id}",
+            'partnerships': f"{base}/partnershipGraph",
+        }
+        graphs = {}
+        provider_errors = {}
+        for graph_name, graph_url in provider_paths.items():
+            payload, fetch_error = fetch_json(graph_url, allow_list=True)
+            graphs[graph_name] = payload
+            if fetch_error:
+                provider_errors[graph_name] = fetch_error
+
+        available = {
+            name: payload is not None and payload not in ({}, [])
+            for name, payload in graphs.items()
+        }
+        any_available = any(available.values())
+        return success_response({
+            'match_id': match_id,
+            'innings_id': innings_id,
+            'source': 'cricbuzz',
+            'source_data_only': True,
+            'available': available,
+            'graphs': graphs,
+            'provider_errors': provider_errors,
+            'message': None if any_available else 'Cricbuzz did not return graph data for this match/innings.'
         })
 
     # Legacy endpoints
@@ -748,8 +786,7 @@ def create_app():
             return jsonify({
                 'title': 'Data Not Found',
                 'update': 'Data Not Found',
-                'livescore': 'Data Not Found',
-                'runrate': 'Data Not Found',
+                'livescore': 'Data Not Found',                'runrate': 'Data Not Found',
                 'batterone': 'Data Not Found',
                 'batsmanonerun': 'Data Not Found',
                 'batsmanoneball': 'Data Not Found',

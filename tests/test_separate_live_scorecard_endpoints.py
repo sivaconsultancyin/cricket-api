@@ -31,6 +31,31 @@ class SeparateLiveAndScorecardEndpointTests(unittest.TestCase):
             None,
         )
 
+    @patch("app.main.fetch_json")
+    def test_graph_endpoint_returns_only_raw_cricbuzz_payloads(self, mock_fetch):
+        mock_fetch.side_effect = [
+            ({"overs": [{"over": 1, "runs": 8}]}, None),
+            ([{"ballNbr": 1, "totalRuns": 1}], None),
+            ([{"partnershipDataDTO": []}], None),
+        ]
+        response = self.client.get("/matches/165981/graphs?iid=2")
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()["data"]
+        self.assertEqual(data["source"], "cricbuzz")
+        self.assertTrue(data["source_data_only"])
+        self.assertEqual(data["graphs"]["overs"], {"overs": [{"over": 1, "runs": 8}]})
+        self.assertEqual(data["graphs"]["balls"], [{"ballNbr": 1, "totalRuns": 1}])
+        self.assertEqual(data["graphs"]["partnerships"], [{"partnershipDataDTO": []}])
+        self.assertEqual(mock_fetch.call_count, 3)
+        self.assertTrue(all(call.kwargs.get("allow_list") is True for call in mock_fetch.call_args_list))
+        self.assertIn("/api/mcenter/v1/165981/oversGraph", mock_fetch.call_args_list[0].args[0])
+        self.assertIn("/api/mcenter/v1/165981/ballsGraph?iid=2", mock_fetch.call_args_list[1].args[0])
+        self.assertIn("/api/mcenter/v1/165981/partnershipGraph", mock_fetch.call_args_list[2].args[0])
+
+    def test_graph_endpoint_rejects_invalid_innings_id(self):
+        response = self.client.get("/matches/165981/graphs?iid=9")
+        self.assertEqual(response.status_code, 400)
+
     @patch("app.main.get_polled_match_detail")
     def test_live_endpoint_returns_compact_summary_only(self, mock_detail):
         mock_detail.return_value = self.detail

@@ -81,7 +81,7 @@ def fetch_page(url):
 # ----------------------------------------------------------------------
 # Cricbuzz match-centre JSON extraction (primary live-score source)
 # ----------------------------------------------------------------------
-def fetch_json(url):
+def fetch_json(url, allow_list=False):
     """Fetch Cricbuzz JSON with a short timeout and bounded transient retries."""
     headers = {
         "User-Agent": get_random_agent(),
@@ -101,7 +101,7 @@ def fetch_json(url):
             except ValueError:
                 payload = None
 
-            if isinstance(payload, dict):
+            if isinstance(payload, dict) or (allow_list and isinstance(payload, list)):
                 return payload, None
 
             # Cricbuzz sometimes answers with an empty body or an HTML block/
@@ -147,7 +147,6 @@ def _as_number(value, cast=float):
         return cast(value)
     except (TypeError, ValueError, OverflowError):
         return None
-
 
 def _first(mapping, *keys):
     if not isinstance(mapping, dict):
@@ -297,8 +296,7 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
             target = _as_number(_first(details, "target", "targetRuns") or _first(card, "target", "targetRuns"), int)
             if runs is not None and wickets is not None and batting_team:
                 innings_scores.append({
-                    "innings_number": int(innings_number),
-                    "batting_team": clean_team_name(str(batting_team)),
+                    "innings_number": int(innings_number),                    "batting_team": clean_team_name(str(batting_team)),
                     "bowling_team": clean_team_name(str(bowling_team)) if bowling_team else None,
                     "runs": runs,
                     "wickets": wickets,
