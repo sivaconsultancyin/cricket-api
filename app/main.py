@@ -99,13 +99,21 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
         teams, detail = resolved
         if _match_has_unresolved_teams(match):
             match["teams"] = teams
-        detail_title = (detail or {}).get("title")
+        detail = detail or {}
+        detail_title = detail.get("title")
         current_title = str(match.get("title") or "").strip()
         if detail_title and (
             not current_title
             or re.search(r"\\b(?:unknown|tbc|tbd|to be confirmed)\\b", current_title, re.I)
         ):
             match["title"] = detail_title
+        # Fill missing schedule metadata from the same verified match-centre
+        # response; never overwrite values already supplied by the schedule.
+        for field in ("match_format", "start_time", "match_date"):
+            if not match.get(field) and detail.get(field):
+                match[field] = detail[field]
+        if not match.get("match_date") and detail.get("start_time"):
+            match["match_date"] = _match_date_iso(detail["start_time"])
     return matches
 
 
