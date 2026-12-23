@@ -59,12 +59,17 @@ def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
     return soup, recovered or score, error
 
 
-def _webhook_envelope(match_id, fixture, score, webhook_secret):
-    payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
+def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live_score"):
+    payload = {"match_id": str(match_id), "event_type": event_type, "fixture": fixture, "score": score}
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     encoded_payload = base64.b64encode(body).decode("ascii")
     envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
-    digest = hashlib.sha256(body).hexdigest()
+    if event_type == "scorecard":
+        fields = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details", "scorecard_available", "scorecard_status")
+        digest_source = json.dumps({field: score.get(field) for field in fields}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    else:
+        digest_source = body
+    digest = hashlib.sha256(digest_source).hexdigest()
     timestamp = str(int(time.time()))
     signed = (timestamp + "." + encoded_payload).encode("ascii")
     signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
@@ -76,19 +81,27 @@ def _webhook_envelope(match_id, fixture, score, webhook_secret):
     return body, envelope, headers, digest
 
 
-def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
+def _enqueue_webhook(match_id, envelope, headers, digest, event_type="live_score", requires_live_digest=None, now=None):
     now = time.time() if now is None else now
-    key = str(match_id)
+    key = str(match_id) + ":" + event_type
     with _webhook_queue_lock:
         if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
-            logger.error(
-                "Webhook retry queue full; preserving existing pending updates and rejecting match_id=%s",
-                key,
-            )
-            return False
+            scorecard_keys = [k for k, value in _pending_webhooks.items() if value.get("event_type") == "scorecard"]
+            if event_type == "scorecard" and not scorecard_keys:
+                logger.error("Webhook queue full; dropping low-priority scorecard match_id=%s", match_id)
+                return False
+            if scorecard_keys:
+                oldest = min(scorecard_keys, key=lambda k: _pending_webhooks[k]["created_at"])
+                _pending_webhooks.pop(oldest, None)
+            else:
+                logger.error("Webhook queue full; cannot enqueue live score match_id=%s", match_id)
+                return False
         current = _pending_webhooks.get(key)
         attempts = current["attempts"] if current else 0
         _pending_webhooks[key] = {
+            "match_id": str(match_id), "event_type": event_type,
+            "priority": 0 if event_type == "live_score" else 1,
+            "requires_live_digest": requires_live_digest,
             "envelope": envelope,
             "headers": headers,
             "digest": digest,
@@ -99,9 +112,9 @@ def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
     return True
 
 
-def _deliver_pending_webhook(match_id, webhook_url, now=None):
+def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now=None):
     now = time.time() if now is None else now
-    key = str(match_id)
+    key = str(match_id) + ":" + event_type
     with _webhook_queue_lock:
         item = _pending_webhooks.get(key)
         if not item or item["next_attempt_at"] > now:
@@ -133,7 +146,7 @@ def _deliver_pending_webhook(match_id, webhook_url, now=None):
         if current and current["digest"] == snapshot["digest"]:
             _pending_webhooks.pop(key, None)
             _last_pushed_hashes[key] = snapshot["digest"]
-    logger.info("BigDaddy score webhook delivered match_id=%s", key)
+    logger.info("BigDaddy %s webhook delivered match_id=%s", event_type, match_id)
     return True
 
 
@@ -145,21 +158,29 @@ def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
     """
     now = time.time() if now is None else now
     with _webhook_queue_lock:
-        due_ids = sorted(
-            (
-                match_id for match_id, item in _pending_webhooks.items()
-                if item["next_attempt_at"] <= now
-            ),
-            key=lambda match_id: _pending_webhooks[match_id]["next_attempt_at"],
-        )[:max(1, max_workers)]
+        due_live = sorted(
+            (qkey for qkey, item in _pending_webhooks.items()
+             if item.get("event_type") == "live_score" and item["next_attempt_at"] <= now),
+            key=lambda qkey: _pending_webhooks[qkey]["next_attempt_at"],
+        )
+        due_scorecards = sorted(
+            (qkey for qkey, item in _pending_webhooks.items()
+             if item.get("event_type") == "scorecard"
+             and item["next_attempt_at"] <= now
+             and _last_pushed_hashes.get(str(item.get("match_id")) + ":live_score")
+                 == item.get("requires_live_digest")),
+            key=lambda qkey: _pending_webhooks[qkey]["next_attempt_at"],
+        )
+        # Drain all currently-due live scores before starting any scorecard.
+        due_ids = (due_live or due_scorecards)[:max(1, max_workers)]
     if not due_ids:
         return 0
 
     delivered = 0
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(due_ids)))) as executor:
         futures = [
-            executor.submit(_deliver_pending_webhook, match_id, webhook_url, now)
-            for match_id in due_ids
+            executor.submit(_deliver_pending_webhook, _pending_webhooks[qkey]["match_id"], webhook_url, event_type=_pending_webhooks[qkey]["event_type"], now=now)
+            for qkey in due_ids
         ]
         for future in futures:
             try:
@@ -183,35 +204,53 @@ def _webhook_delivery_loop():
 
 
 def _queue_live_score_payload(match_id, score):
-    """Coalesce the newest live score/scorecard snapshot for one match."""
+    """Queue compact live score first, then the lower-priority detailed scorecard."""
     if not isinstance(score, dict):
         return False
     fixture = _latest_fixtures.get(str(match_id)) or {
-        "id": str(match_id),
-        "title": score.get("title"),
-        "teams": score.get("teams") or [],
-        "status": score.get("status"),
-        "match_format": score.get("match_format"),
+        "id": str(match_id), "title": score.get("title"), "teams": score.get("teams") or [],
+        "status": score.get("status"), "match_format": score.get("match_format"),
         "start_time": score.get("start_time"),
     }
     if not is_confirmed_live_match(score, fixture):
         return False
-    webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
-    webhook_secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    if not webhook_url or not webhook_secret:
+    secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+    if not os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() or not secret:
         return False
-
-    _, envelope, headers, digest = _webhook_envelope(
-        match_id, fixture, score, webhook_secret
-    )
-    key = str(match_id)
+    compact = dict(score)
+    details = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail",
+               "fall_of_wickets", "scorecard", "scorecard_details")
+    for field in details:
+        compact.pop(field, None)
+    _, live_body, live_headers, live_digest = _webhook_envelope(
+        match_id, fixture, compact, secret, event_type="live_score")
+    live_key = str(match_id) + ":live_score"
     with _webhook_queue_lock:
-        pending = _pending_webhooks.get(key)
-        already_delivered = _last_pushed_hashes.get(key) == digest
-    if already_delivered or (pending and pending.get("digest") == digest):
-        return True
-    return _enqueue_webhook(key, envelope, headers, digest)
-
+        live_pending = _pending_webhooks.get(live_key)
+        live_done = _last_pushed_hashes.get(live_key) == live_digest
+    if not live_done and not (live_pending and live_pending.get("digest") == live_digest):
+        if not _enqueue_webhook(match_id, live_body, live_headers, live_digest, event_type="live_score"):
+            return False
+    scorecard_fields = ("batting", "bowling", "innings", "innings_scores", "extras",
+                        "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details")
+    if any(score.get(field) not in (None, "", [], {}) for field in scorecard_fields):
+        _, card_body, card_headers, card_digest = _webhook_envelope(
+            match_id, fixture, score, secret, event_type="scorecard")
+        card_key = str(match_id) + ":scorecard"
+        with _webhook_queue_lock:
+            card_pending = _pending_webhooks.get(card_key)
+            card_done = _last_pushed_hashes.get(card_key) == card_digest
+        if not card_done and card_pending and card_pending.get("digest") == card_digest:
+            # The card may be unchanged while the live score advances. Rebind
+            # its gate to the newest live snapshot so it cannot remain stuck.
+            with _webhook_queue_lock:
+                current_card = _pending_webhooks.get(card_key)
+                if current_card and current_card.get("digest") == card_digest:
+                    current_card["requires_live_digest"] = live_digest
+        elif not card_done:
+            _enqueue_webhook(match_id, card_body, card_headers, card_digest,
+                             event_type="scorecard", requires_live_digest=live_digest)
+    return True
 
 def _push_score_when_changed(match_id, *args, **kwargs):
     # Publish the first usable scorecard JSON immediately, before the separate

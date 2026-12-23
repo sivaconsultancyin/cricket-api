@@ -38,10 +38,14 @@ class LiveScorePriorityTests(unittest.TestCase):
         self.assertIsInstance(result[1], dict)
         deliver.assert_not_called()
         with wsgi._webhook_queue_lock:
-            pending = wsgi._pending_webhooks.get("123")
+            pending = wsgi._pending_webhooks.get("123:live_score")
         self.assertIsNotNone(pending)
+        compact = {key: value for key, value in score.items() if key not in {
+            "batting", "bowling", "innings", "innings_scores", "extras",
+            "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details",
+        }}
         self.assertEqual(pending["digest"], wsgi._webhook_envelope(
-            123, wsgi._latest_fixtures["123"], score, "test-secret"
+            123, wsgi._latest_fixtures["123"], compact, "test-secret", event_type="live_score"
         )[3])
 
 
@@ -70,9 +74,13 @@ class LiveScorePriorityTests(unittest.TestCase):
 
         def inspect_early_then_recover(_match_id, score):
             with wsgi._webhook_queue_lock:
-                pending = dict(wsgi._pending_webhooks["123"])
+                pending = dict(wsgi._pending_webhooks["123:live_score"])
+            compact_early = {key: value for key, value in early.items() if key not in {
+                "batting", "bowling", "innings", "innings_scores", "extras",
+                "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details",
+            }}
             self.assertEqual(pending["digest"], wsgi._webhook_envelope(
-                123, wsgi._latest_fixtures["123"], early, "test-secret"
+                123, wsgi._latest_fixtures["123"], compact_early, "test-secret", event_type="live_score"
             )[3])
             return full
 
@@ -85,10 +93,15 @@ class LiveScorePriorityTests(unittest.TestCase):
             wsgi._push_score_when_changed(123)
 
         with wsgi._webhook_queue_lock:
-            pending = wsgi._pending_webhooks["123"]
+            pending = wsgi._pending_webhooks["123:live_score"]
+        compact_full = {key: value for key, value in full.items() if key not in {
+            "batting", "bowling", "innings", "innings_scores", "extras",
+            "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details",
+        }}
         self.assertEqual(pending["digest"], wsgi._webhook_envelope(
-            123, wsgi._latest_fixtures["123"], full, "test-secret"
+            123, wsgi._latest_fixtures["123"], compact_full, "test-secret", event_type="live_score"
         )[3])
+        self.assertIn("123:scorecard", wsgi._pending_webhooks)
 
     def test_full_queue_does_not_evict_existing_live_match_updates(self):
         with wsgi._webhook_queue_lock:
@@ -101,16 +114,18 @@ class LiveScorePriorityTests(unittest.TestCase):
         self.assertFalse(accepted)
         with wsgi._webhook_queue_lock:
             self.assertEqual(len(wsgi._pending_webhooks), wsgi.WEBHOOK_QUEUE_LIMIT)
-            self.assertNotIn("new-match", wsgi._pending_webhooks)
+            self.assertNotIn("new-match:live_score", wsgi._pending_webhooks)
             self.assertIn("0", wsgi._pending_webhooks)
 
     def test_delivery_loop_dispatches_due_updates_separately(self):
         with wsgi._webhook_queue_lock:
-            wsgi._pending_webhooks["123"] = {
+            wsgi._pending_webhooks["123:live_score"] = {
+                "match_id": "123", "event_type": "live_score", "priority": 0,
                 "envelope": "{}", "headers": {}, "digest": "a",
                 "attempts": 0, "created_at": 1, "next_attempt_at": 10,
             }
-            wsgi._pending_webhooks["456"] = {
+            wsgi._pending_webhooks["456:live_score"] = {
+                "match_id": "456", "event_type": "live_score", "priority": 0,
                 "envelope": "{}", "headers": {}, "digest": "b",
                 "attempts": 0, "created_at": 1, "next_attempt_at": 100,
             }
@@ -118,7 +133,9 @@ class LiveScorePriorityTests(unittest.TestCase):
             delivered = wsgi._deliver_due_webhooks_once("https://example.invalid/webhook", now=10)
 
         self.assertEqual(delivered, 1)
-        deliver.assert_called_once_with("123", "https://example.invalid/webhook", 10)
+        deliver.assert_called_once_with(
+            "123", "https://example.invalid/webhook", event_type="live_score", now=10
+        )
 
 
 if __name__ == "__main__":
