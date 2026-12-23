@@ -1,7 +1,7 @@
-"""Inspect CricketGuru's public JavaScript bundles for API route hints.
+"""Inspect CricketGuru public JavaScript for API and authentication-flow hints.
 
-This endpoint is diagnostic only: it never calls discovered API candidates or
-claims that a candidate is a working cricket-data endpoint.
+This endpoint is diagnostic only. It never extracts or returns credentials,
+tokens, cookies, or request payloads, and never calls discovered API routes.
 """
 import logging
 import re
@@ -39,6 +39,16 @@ _ROUTE_HINT = re.compile(
     r"""['"\x60]((?:/api)?/(?:live[-_/]?matches?|matches?|scores?|scorecard|fixtures?|series|cricket|innings|commentary)(?:/[A-Za-z0-9_.$:{}-]+){0,5}/?)(?:\?[^'"\x60]*)?['"\x60]""",
     re.I,
 )
+# Only boolean/category hints are returned. Never return matched source text.
+_AUTH_HINT_PATTERNS = {
+    "google_oauth": re.compile(r"GoogleAuthProvider|accounts\.google\.com|google\.accounts\.oauth", re.I),
+    "firebase_auth": re.compile(r"firebase/auth|signInWithPopup|signInWithRedirect|onAuthStateChanged", re.I),
+    "identity_token_flow": re.compile(r"getIdToken\s*\(|idToken|identity_token", re.I),
+    "bearer_authorization": re.compile(r"Authorization.{0,20}Bearer|Bearer\s*\$\{|Bearer\s*\+", re.I),
+    "basic_authorization": re.compile(r"Authorization.{0,20}Basic|btoa\s*\(", re.I),
+    "cookie_or_credentials_mode": re.compile(r"withCredentials|credentials\s*:\s*['\"]include['\"]", re.I),
+    "oauth_token_exchange": re.compile(r"oauth/token|token_endpoint|access_token", re.I),
+}
 _MEDIA_HOSTS = {"vimeo.com", "www.vimeo.com", "vzaar.com", "www.vzaar.com"}
 _STATIC_HOST_PREFIXES = ("cdn.", "static.", "assets.")
 
@@ -53,7 +63,6 @@ def _clean_candidate(value):
         parsed = urlparse(value)
         if not parsed.hostname:
             return None
-        # Keep only scheme, host and path; never expose query strings or fragments.
         return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
     if value.startswith("/") and not value.startswith("//"):
         return value.split("?", 1)[0].split("#", 1)[0]
@@ -94,6 +103,11 @@ def _extract_route_hints(source):
     return sorted(routes)[:200]
 
 
+def _extract_auth_hints(source):
+    """Return safe auth-mechanism labels, never tokens, cookies, or source snippets."""
+    return sorted(name for name, pattern in _AUTH_HINT_PATTERNS.items() if pattern.search(source))
+
+
 def inspect_public_javascript():
     try:
         html = _fetch_public_page(LIVE_SCORES_URL)
@@ -107,6 +121,7 @@ def inspect_public_javascript():
         inspected = []
         candidates = set()
         route_hints = set()
+        auth_hints = set()
         total_chars = 0
         for script_url in script_urls[:_MAX_SCRIPTS]:
             try:
@@ -142,17 +157,21 @@ def inspect_public_javascript():
                 total_chars += len(source)
                 found = _extract_api_candidates(source)
                 routes = _extract_route_hints(source)
+                auth = _extract_auth_hints(source)
                 candidates.update(found)
                 route_hints.update(routes)
+                auth_hints.update(auth)
                 inspected.append({
                     "script_url": script_url,
                     "status": "inspected",
                     "characters_scanned": len(source),
                     "candidate_count": len(found),
                     "route_hint_count": len(routes),
+                    "auth_hint_count": len(auth),
                 })
                 if total_chars >= _MAX_SCRIPT_CHARS:
                     break
+
             except requests.Timeout:
                 inspected.append({"script_url": script_url, "status": "timeout"})
             except requests.RequestException as exc:
@@ -171,8 +190,13 @@ def inspect_public_javascript():
             "api_candidates": sorted(candidates)[:200],
             "api_route_hint_count": len(route_hints),
             "api_route_hints": sorted(route_hints)[:200],
+            "auth_flow_hints": sorted(auth_hints),
+            "auth_flow_hint_count": len(auth_hints),
             "data_status": "javascript_assets_inspected" if inspected else "no_javascript_assets_found",
-            "note": "Candidates and route hints are unverified; no candidate endpoint was called.",
+            "note": (
+                "Auth hints identify code patterns only; no credentials, tokens, cookies, "
+                "or private session data are collected. API routes remain unverified."
+            ),
         }
     except requests.Timeout:
         return {

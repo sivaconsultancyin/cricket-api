@@ -2,6 +2,7 @@ import unittest
 from app.cricketguru_js_discovery import (
     _clean_candidate,
     _extract_api_candidates,
+    _extract_auth_hints,
     _extract_route_hints,
 )
 
@@ -40,6 +41,32 @@ class CricketGuruJavaScriptDiscoveryTests(unittest.TestCase):
         self.assertIn("/series/45/fixtures", found)
         self.assertNotIn("secret", " ".join(found))
         self.assertNotIn("hidden", " ".join(found))
+
+    def test_detects_google_login_and_token_flow_without_returning_secrets(self):
+        source = """
+        const provider = new GoogleAuthProvider();
+        signInWithPopup(auth, provider);
+        const token = await user.getIdToken();
+        headers.Authorization = "Bearer " + token;
+        """
+        hints = _extract_auth_hints(source)
+        self.assertIn("google_oauth", hints)
+        self.assertIn("firebase_auth", hints)
+        self.assertIn("identity_token_flow", hints)
+        self.assertIn("bearer_authorization", hints)
+        serialized_hints = " ".join(hints)
+        self.assertNotIn("secret-value", serialized_hints)
+        self.assertNotIn("actual-access-token", serialized_hints)
+        self.assertNotIn("Bearer ", serialized_hints)
+
+    def test_detects_basic_and_cookie_auth_patterns(self):
+        source = """
+        headers.Authorization = "Basic " + btoa(user + ":" + pass);
+        fetch(url, {credentials: "include"});
+        """
+        hints = _extract_auth_hints(source)
+        self.assertIn("basic_authorization", hints)
+        self.assertIn("cookie_or_credentials_mode", hints)
 
     def test_removes_query_and_fragment_from_candidates(self):
         self.assertEqual(_clean_candidate("/api/matches?token=secret#top"), "/api/matches")
