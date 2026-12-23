@@ -178,10 +178,15 @@ def _discover_live_matches_loop():
         time.sleep(15)
 
 
+# Discovery must run independently of incoming player/backend requests. The
+# score poller has no work until this loop publishes the current live Match IDs.
+from threading import Thread
+Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+
 if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
-    from threading import Thread
-    Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
-    logger.info("BigDaddy webhook mode enabled; provider owns live-match discovery")
+    logger.info("BigDaddy webhook mode enabled; signed score push is active")
+else:
+    logger.warning("BigDaddy webhook mode disabled: BIGDADDY_WEBHOOK_URL/SECRET not configured; provider polling remains active")
 
 
 if __name__ == "__main__":
