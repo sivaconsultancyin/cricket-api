@@ -79,9 +79,9 @@ class LiveScorePriorityTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "BIGDADDY_WEBHOOK_URL": "https://example.invalid/webhook",
             "BIGDADDY_WEBHOOK_SECRET": "test-secret",
-        }), patch.object(wsgi, "_original_fetch_match_detail", side_effect=provider_fetch), \\
-             patch.object(wsgi, "is_confirmed_live_match", return_value=True), \\
-             patch.object(wsgi, "recover_match_data", side_effect=inspect_early_then_recover):
+        }), patch.object(wsgi, "_original_fetch_match_detail", side_effect=provider_fetch), patch.object(
+            wsgi, "is_confirmed_live_match", return_value=True
+        ), patch.object(wsgi, "recover_match_data", side_effect=inspect_early_then_recover):
             wsgi._push_score_when_changed(123)
 
         with wsgi._webhook_queue_lock:
