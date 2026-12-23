@@ -13,10 +13,13 @@ class LiveOnlyScorecardScopeTests(unittest.TestCase):
             "status": "Upcoming",
         }]
 
-        with patch.object(cricket_main, "fetch_match_detail") as fetch_detail:
+        with patch.object(cricket_main, "fetch_match_detail") as fetch_scorecard, patch.object(
+            cricket_main, "fetch_match_metadata", return_value=(None, None, "unused")
+        ) as fetch_metadata:
             result = cricket_main.enrich_missing_team_metadata(fixtures)
 
-        fetch_detail.assert_not_called()
+        fetch_scorecard.assert_not_called()
+        fetch_metadata.assert_not_called()
         self.assertEqual(result[0]["status"], "Upcoming")
 
     def test_live_fixture_can_use_scorecard_to_resolve_missing_teams(self):
@@ -33,11 +36,12 @@ class LiveOnlyScorecardScopeTests(unittest.TestCase):
         }
 
         with patch.object(
-            cricket_main, "fetch_match_detail", return_value=(object(), detail, None)
-        ) as fetch_detail:
+            cricket_main, "fetch_match_metadata", return_value=(object(), detail, None)
+        ) as fetch_metadata, patch.object(cricket_main, "fetch_match_detail") as fetch_scorecard:
             result = cricket_main.enrich_missing_team_metadata(fixtures)
 
-        fetch_detail.assert_called_once_with(12345)
+        fetch_metadata.assert_called_once_with(12345)
+        fetch_scorecard.assert_not_called()
         self.assertEqual(result[0]["teams"], ["Team A", "Team B"])
 
     def test_score_endpoint_rejects_match_not_in_live_discovery(self):
