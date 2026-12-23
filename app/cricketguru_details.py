@@ -55,7 +55,7 @@ def _read_public_match_page(match_id, slug, tab):
         page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
         heading = soup.find(["h1", "h2"])
         heading_text = heading.get_text(" ", strip=True) if heading else ""
-        visible_text = re.sub(r"\\s+", " ", soup.get_text(" ", strip=True)).strip()
+        visible_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).strip()
         js_shell = (
             "Please enable JavaScript to continue using this application."
             in visible_text
@@ -68,10 +68,10 @@ def _read_public_match_page(match_id, slug, tab):
             "Third Umpire", "Match Referee", "Stadium", "City", "Capacity",
         ):
             match = re.search(
-                rf"(?:^| )\\b{re.escape(label)}\\s*:?\\s*(.{{1,180}}?)(?=\\s+(?:"
+                rf"(?:^| )\b{re.escape(label)}\s*:?\s*(.{{1,180}}?)(?=\s+(?:"
                 r"Series|Match|Date & Time|Venue|Umpires|Third Umpire|"
                 r"Match Referee|Stadium|City|Capacity|Recent Performance|"
-                r"Venue Details|Venue Weather|Updated at)\\b|$)",
+                r"Venue Details|Venue Weather|Updated at)\b|$)",
                 visible_text,
                 re.I,
             )
@@ -80,7 +80,7 @@ def _read_public_match_page(match_id, slug, tab):
 
         teams = []
         title_match = re.search(
-            r"^(.+?)\\s+vs\\s+(.+?)(?:,| \\||$)", page_title or heading_text, re.I
+            r"^(.+?)\s+vs\s+(.+?)(?:,| \||$)", page_title or heading_text, re.I
         )
         if title_match:
             teams = [part.strip() for part in title_match.groups()]
