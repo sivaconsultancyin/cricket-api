@@ -91,16 +91,31 @@ def inspect_public_javascript():
                     script_url,
                     headers={**_HEADERS, "Accept": "application/javascript,text/javascript,*/*"},
                     timeout=REQUEST_TIMEOUT,
-                    allow_redirects=True,
+                    allow_redirects=False,
+                    stream=True,
                 )
+                if 300 <= response.status_code < 400:
+                    inspected.append({"script_url": script_url, "status": "redirect_rejected"})
+                    continue
                 response.raise_for_status()
                 final = urlparse(response.url)
                 if final.scheme != "https" or final.hostname not in {
                     "cricketguru.com", "www.cricketguru.com"
                 }:
-                    inspected.append({"script_url": script_url, "status": "redirect_rejected"})
+                    inspected.append({"script_url": script_url, "status": "host_rejected"})
                     continue
-                source = response.text[: max(0, _MAX_SCRIPT_CHARS - total_chars)]
+                remaining = max(0, _MAX_SCRIPT_CHARS - total_chars)
+                chunks = []
+                size = 0
+                for chunk in response.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    accepted = chunk[: remaining - size]
+                    chunks.append(accepted)
+                    size += len(accepted)
+                    if size >= remaining:
+                        break
+                source = b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
                 total_chars += len(source)
                 found = _extract_api_candidates(source)
                 candidates.update(found)
