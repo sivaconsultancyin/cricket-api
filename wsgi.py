@@ -11,6 +11,7 @@ import requests
 
 from app import main as cricket_main
 from app.data_recovery import recover_match_data
+from app.live_status import is_confirmed_live_match
 
 logger = logging.getLogger(__name__)
 app = cricket_main.create_app()
@@ -41,6 +42,12 @@ _original_fetch_match_detail = cricket_main.fetch_match_detail
 
 def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
     soup, score, error = _original_fetch_match_detail(match_id, *args, **kwargs)
+    # Match-centre detail is also fetched while reconciling scheduled Test
+    # fixtures. Do not run expensive live-data recovery for previews or results.
+    fixture = _latest_fixtures.get(str(match_id)) or {}
+    if not is_confirmed_live_match(score or {}, fixture):
+        return soup, score, error
+
     recovered = recover_match_data(match_id, score or {})
     if recovered and soup is None:
         from bs4 import BeautifulSoup
@@ -127,6 +134,12 @@ def _push_score_when_changed(match_id, *args, **kwargs):
     result = _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs)
     soup, score, error = result
     if soup is None or not isinstance(score, dict):
+        return result
+
+    # Only publish active live scores. Upcoming fixtures and completed
+    # scorecards must never be sent through the live-score webhook.
+    fixture = _latest_fixtures.get(str(match_id)) or {}
+    if not is_confirmed_live_match(score, fixture):
         return result
 
     webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
