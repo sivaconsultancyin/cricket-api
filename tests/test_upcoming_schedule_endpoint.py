@@ -67,11 +67,11 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in payload["matches"]], [10])
         self.assertEqual(payload["pagination"]["total"], 1)
 
-    @patch("app.main.fetch_match_detail")
+    @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
     def test_past_test_matches_are_checked_against_match_centre_not_date_only(
-        self, fetch_page, extract_live_matches, fetch_match_detail
+        self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
         extract_live_matches.return_value = [
@@ -84,7 +84,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": "2026-12-19T08:00:00+00:00"},
         ]
-        fetch_match_detail.side_effect = [
+        fetch_match_metadata.side_effect = [
             (object(), {"status": "Day 2: South Africa batting", "scorecard_available": True,
                         "current_score": {"runs": 100}}, None),
             (object(), {"status": "Match drawn", "scorecard_available": False}, None),
@@ -98,7 +98,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         # Live, completed and unverifiable Tests must never be mislabeled Upcoming.
         self.assertEqual(payload["matches"], [])
-        self.assertEqual(fetch_match_detail.call_count, 4)
+        self.assertEqual(fetch_match_metadata.call_count, 4)
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
@@ -133,11 +133,11 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         )
 
 
-    @patch("app.main.fetch_match_detail")
+    @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
     def test_live_feed_includes_verified_long_running_tests_only(
-        self, fetch_page, extract_live_matches, fetch_match_detail
+        self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         homepage = object()
         schedule = object()
@@ -182,7 +182,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
                                   "status": "Day 3", "scorecard_available": True}, None
             return object(), {"title": test_unknown["title"], "status": "Unknown"}, None
 
-        fetch_match_detail.side_effect = detail
+        fetch_match_metadata.side_effect = detail
         response = self.client.get("/live-matches")
         payload = response.get_json()["data"]
 
