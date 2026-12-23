@@ -126,6 +126,8 @@ def parse_crex_schedule(html, now=None):
         heading = anchor.find_previous(["h2", "h3", "time"])
         heading_text = heading.get_text(" ", strip=True) if heading else ""
         date_value = _parse_date_heading(heading_text, now.year)
+        if date_value is None and now.month == 12:
+            date_value = _parse_date_heading(heading_text, now.year + 1)
         if date_value and date_value.month < now.month and now.month == 12:
             date_value = date_value.replace(year=now.year + 1)
         time_value = _time_from_text(anchor_text)
