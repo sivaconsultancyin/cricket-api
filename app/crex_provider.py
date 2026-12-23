@@ -1,12 +1,9 @@
 """CREX upcoming-fixture adapter.
 
-The adapter is opt-in: enable CREX_FIXTURES_ENABLED only when the operator
-has confirmed the applicable permission or licensed access. It reads the
-public schedule page and its linked match-info pages; it does not access
-private APIs, credentials, cookies, or authenticated endpoints.
+The adapter reads the public schedule page and its linked match-info pages;
+it does not access private APIs, credentials, cookies, or authenticated endpoints.
 """
 import logging
-import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -191,10 +188,7 @@ def _extract_series(text, away_team=None):
 
 
 def fetch_crex_upcoming():
-    """Fetch CREX fixtures only after explicit operator enablement."""
-    if os.environ.get("CREX_FIXTURES_ENABLED", "").strip().lower() not in {"1", "true", "yes"}:
-        return []
-
+    """Fetch CREX upcoming fixtures from the public schedule page."""
     response = requests.get(
         CREX_SCHEDULE_URL,
         headers={"Accept": "text/html", "User-Agent": USER_AGENT},
