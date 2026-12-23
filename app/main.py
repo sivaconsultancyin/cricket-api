@@ -90,10 +90,7 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     """
     candidates = []
     for match in matches:
-        if (
-            not _is_live_match_status(match.get("status"))
-            or not _match_needs_team_title_verification(match)
-        ):
+        if not _match_needs_team_title_verification(match):
             continue
         try:
             match_id = int(match["id"])
@@ -683,6 +680,60 @@ def create_app():
             except (KeyError, TypeError, ValueError):
                 continue
 
+        # Reconcile older Test fixtures through the match-facts endpoint only.
+        # This preserves status validation without fetching their scorecards.
+        from datetime import datetime, timezone, timedelta
+        schedule_soup, schedule_matches, schedule_error = get_schedule_snapshot()
+        if schedule_soup is None:
+            logger.warning("Could not reconcile long-running Test matches: %s", schedule_error)
+        else:
+            now = datetime.now(timezone.utc)
+            candidates = []
+            for item in schedule_matches:
+                fmt = str(item.get("match_format") or "").strip().upper()
+                if fmt not in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}:
+                    continue
+                try:
+                    started = datetime.fromisoformat(str(item.get("start_time")).replace("Z", "+00:00"))
+                    if started.tzinfo is None:
+                        started = started.replace(tzinfo=timezone.utc)
+                    match_id = int(item["id"])
+                except (TypeError, ValueError, KeyError):
+                    continue
+                if now - timedelta(days=5) <= started <= now and match_id not in by_id:
+                    candidates.append(item)
+
+            def inspect_test(item):
+                return item, fetch_match_metadata(int(item["id"]))
+
+            if candidates:
+                with ThreadPoolExecutor(max_workers=3) as executor:
+                    futures = [executor.submit(inspect_test, item) for item in candidates[:6]]
+                    for future in as_completed(futures):
+                        try:
+                            item, (detail_soup, detail, detail_error) = future.result()
+                            if detail_soup is None or not detail:
+                                continue
+                            status = str(detail.get("status") or "").strip().lower()
+                            completed = bool(re.search(
+                                r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", status
+                            ))
+                            live = bool(re.search(
+                                r"\b(live|in progress|innings break|day.?[1-5])\b", status
+                            ))
+                            if completed or not live:
+                                continue
+                            match_id = int(item["id"])
+                            by_id[match_id] = {
+                                **item,
+                                "title": detail.get("title") or item.get("title") or "",
+                                "teams": detail.get("teams") or item.get("teams") or [],
+                                "status": "live",
+                                "start_time": item.get("start_time") or detail.get("start_time"),
+                            }
+                        except Exception:
+                            logger.exception("Long-running Test metadata reconciliation failed")
+
         clean_matches = []
         for m in by_id.values():
             # Only return matches explicitly identified as currently in play.
@@ -783,7 +834,28 @@ def create_app():
                     rejected["missing_datetime"] += 1
                     continue
                 parsed_start = datetime.combine(source_date, datetime.min.time(), tzinfo=timezone.utc)
+            is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}
             if parsed_start <= now:
+                # Long-running Test status is checked through match facts, never
+                # through the scorecard endpoint.
+                if is_test and parsed_start >= now - timedelta(days=5):
+                    try:
+                        detail_soup, detail, detail_error = fetch_match_metadata(int(match["id"]))
+                    except Exception:
+                        logger.exception("Test match metadata lookup failed for %s", match.get("id"))
+                        detail, detail_error = None, "lookup_error"
+                    detail_status = str((detail or {}).get("status") or "").strip().lower()
+                    completed = bool(re.search(r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", detail_status))
+                    live_evidence = bool(re.search(
+                        r"\b(live|in progress|innings break|day.?[1-5])\b", detail_status
+                    ))
+                    if completed:
+                        rejected["completed_test"] = rejected.get("completed_test", 0) + 1
+                    elif live_evidence:
+                        rejected["live_test"] = rejected.get("live_test", 0) + 1
+                    else:
+                        rejected["unverified_test"] = rejected.get("unverified_test", 0) + 1
+                    continue
                 rejected["not_upcoming"] += 1
                 continue
             if result_words.search(str(match.get('title') or '')):
