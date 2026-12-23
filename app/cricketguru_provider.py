@@ -82,9 +82,12 @@ def _extract_match_links(soup):
     return list(matches.values())
 
 
-def _fetch_public_page():
+def _fetch_public_page(url=LIVE_SCORES_URL):
+    safe_url = _safe_site_url(url)
+    if not safe_url:
+        raise ValueError("invalid_cricketguru_url")
     response = requests.get(
-        LIVE_SCORES_URL,
+        safe_url,
         headers=_HEADERS,
         timeout=REQUEST_TIMEOUT,
         allow_redirects=True,
@@ -125,8 +128,7 @@ def discover_live_scores(force=False):
         rendered_text = soup.get_text(" ", strip=True)
         js_shell = (
             not matches
-            and len(rendered_text) < 1200
-            and "Please enable JavaScript" in rendered_text
+            and "Please enable JavaScript to continue using this application." in rendered_text
         )
         payload = {
             "success": True,
@@ -166,6 +168,51 @@ def discover_live_scores(force=False):
     return dict(payload)
 
 
+
+def discover_series_fixtures(series_id):
+    """Read a public, server-rendered CricketGuru series fixtures page."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{2,100}", series_id or ""):
+        return {
+            "success": False, "provider": "cricketguru_website",
+            "error": "invalid_series_id", "match_count": 0, "matches": [],
+        }
+    url = f"{BASE_URL}/cricket-series/{series_id}/fixtures"
+    try:
+        html = _fetch_public_page(url)
+        soup = BeautifulSoup(html, "lxml")
+        matches = _extract_match_links(soup)
+        for match in matches:
+            match["series_id"] = series_id
+            anchor = soup.find("a", href=match["match_url"])
+            context = anchor.parent if anchor else soup
+            match["fixture_context"] = re.sub(
+                r"\s+", " ", context.get_text(" ", strip=True)
+            )[:1200]
+        text_content = soup.get_text(" ", strip=True)
+        return {
+            "success": True,
+            "provider": "cricketguru_website",
+            "source_url": url,
+            "fetched_at": int(time.time()),
+            "match_count": len(matches),
+            "matches": matches,
+            "javascript_required": (
+                not matches and
+                "Please enable JavaScript to continue using this application." in text_content
+            ),
+            "data_status": "public_html_matches_found" if matches else "no_match_links_in_public_html",
+        }
+    except requests.Timeout:
+        return {"success": False, "provider": "cricketguru_website",
+                "error": "upstream_timeout", "match_count": 0, "matches": []}
+    except requests.RequestException as exc:
+        logger.warning("CricketGuru series fixtures request failed: %s", exc)
+        return {"success": False, "provider": "cricketguru_website",
+                "error": "upstream_request_failed", "match_count": 0, "matches": []}
+    except ValueError as exc:
+        return {"success": False, "provider": "cricketguru_website",
+                "error": str(exc), "match_count": 0, "matches": []}
+
 @_blueprint.get("/health")
 def health():
     return jsonify({
@@ -187,6 +234,15 @@ def live_matches():
 def discover():
     payload = discover_live_scores(force=True)
     status = 200 if payload.get("success") else 502
+    return jsonify(payload), status
+
+
+@_blueprint.get("/series/<series_id>/fixtures")
+def series_fixtures(series_id):
+    payload = discover_series_fixtures(series_id)
+    status = 200 if payload.get("success") else (
+        400 if payload.get("error") == "invalid_series_id" else 502
+    )
     return jsonify(payload), status
 
 
