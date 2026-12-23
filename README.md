@@ -121,6 +121,10 @@ baseline and are especially low-confidence. The current lightweight
 model is low-confidence and is not an official Cricbuzz prediction or a
 statistically calibrated forecast.
 
+## Cricbuzz automatic data recovery
+
+This service uses Cricbuzz only; it does not call ESPN or any other cricket provider. When a match response contains null or empty fields, the recovery engine checks Cricbuzz match-commentary JSON and alternate Cricbuzz desktop/mobile scorecard, live-score, and match-facts pages. It merges recovered fields individually, preserves valid primary-source values, rejects pages whose canonical Match ID differs, and reports attempted sources, recovered fields, and unresolved fields in `data_recovery`. It never fabricates values.
+
 ## BigDaddy score push (optional)
 
 Set these environment variables on the Cricket API service:

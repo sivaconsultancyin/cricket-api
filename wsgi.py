@@ -5,20 +5,23 @@ import json
 import logging
 import os
 import time
+from threading import Lock
 
 import requests
 
 from app import main as cricket_main
-from app.espn_provider import espn_blueprint
+from app.data_recovery import recover_match_data
 
 logger = logging.getLogger(__name__)
 app = cricket_main.create_app()
-app.register_blueprint(espn_blueprint)
 
-# Keep the most recently published fixture metadata so score pushes contain
-# the teams/format needed by BigDaddy without a second provider GET.
 _latest_fixtures = {}
 _last_pushed_hashes = {}
+_pending_webhooks = {}
+_webhook_queue_lock = Lock()
+WEBHOOK_QUEUE_LIMIT = 500
+WEBHOOK_RETRY_BASE_SECONDS = 2.0
+WEBHOOK_RETRY_MAX_SECONDS = 60.0
 
 
 def _capture_live_fixtures(soup, *args, **kwargs):
@@ -33,12 +36,95 @@ def _capture_live_fixtures(soup, *args, **kwargs):
 
 _original_extract_live_matches = cricket_main.extract_live_matches
 cricket_main.extract_live_matches = _capture_live_fixtures
-
 _original_fetch_match_detail = cricket_main.fetch_match_detail
 
 
+def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
+    soup, score, error = _original_fetch_match_detail(match_id, *args, **kwargs)
+    recovered = recover_match_data(match_id, score or {})
+    if recovered and soup is None:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup("<html></html>", "lxml")
+    return soup, recovered or score, error
+
+
+def _webhook_envelope(match_id, fixture, score, webhook_secret):
+    payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    encoded_payload = base64.b64encode(body).decode("ascii")
+    envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
+    digest = hashlib.sha256(body).hexdigest()
+    timestamp = str(int(time.time()))
+    signed = (timestamp + "." + encoded_payload).encode("ascii")
+    signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "X-Cricket-Timestamp": timestamp,
+        "X-Cricket-Signature": "sha256=" + signature,
+    }
+    return body, envelope, headers, digest
+
+
+def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
+    now = time.time() if now is None else now
+    key = str(match_id)
+    with _webhook_queue_lock:
+        if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
+            oldest = min(_pending_webhooks, key=lambda item: _pending_webhooks[item]["created_at"])
+            logger.error("Webhook retry queue full; evicting oldest pending match_id=%s", oldest)
+            _pending_webhooks.pop(oldest, None)
+        current = _pending_webhooks.get(key)
+        attempts = current["attempts"] if current else 0
+        _pending_webhooks[key] = {
+            "envelope": envelope,
+            "headers": headers,
+            "digest": digest,
+            "attempts": attempts,
+            "created_at": current["created_at"] if current else now,
+            "next_attempt_at": now,
+        }
+
+
+def _deliver_pending_webhook(match_id, webhook_url, now=None):
+    now = time.time() if now is None else now
+    key = str(match_id)
+    with _webhook_queue_lock:
+        item = _pending_webhooks.get(key)
+        if not item or item["next_attempt_at"] > now:
+            return False
+        snapshot = dict(item)
+
+    try:
+        response = requests.post(
+            webhook_url,
+            data=snapshot["envelope"].encode("utf-8"),
+            headers=snapshot["headers"],
+            timeout=2.5,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        with _webhook_queue_lock:
+            current = _pending_webhooks.get(key)
+            if current and current["digest"] == snapshot["digest"]:
+                attempts = current["attempts"] + 1
+                delay = min(WEBHOOK_RETRY_BASE_SECONDS * (2 ** min(attempts - 1, 10)),
+                            WEBHOOK_RETRY_MAX_SECONDS)
+                current["attempts"] = attempts
+                current["next_attempt_at"] = now + delay
+        logger.warning("BigDaddy score webhook retry scheduled match_id=%s error=%s", key, exc)
+        return False
+
+    with _webhook_queue_lock:
+        current = _pending_webhooks.get(key)
+        if current and current["digest"] == snapshot["digest"]:
+            _pending_webhooks.pop(key, None)
+            _last_pushed_hashes[key] = snapshot["digest"]
+    logger.info("BigDaddy score webhook delivered match_id=%s", key)
+    return True
+
+
 def _push_score_when_changed(match_id, *args, **kwargs):
-    result = _original_fetch_match_detail(match_id, *args, **kwargs)
+    result = _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs)
     soup, score, error = result
     if soup is None or not isinstance(score, dict):
         return result
@@ -48,44 +134,34 @@ def _push_score_when_changed(match_id, *args, **kwargs):
     if not webhook_url or not webhook_secret:
         return result
 
-    fixture = _latest_fixtures.get(str(match_id))
-    if not fixture:
+    key = str(match_id)
+    fixture = _latest_fixtures.get(key) or {
+        "id": key,
+        "title": score.get("title"),
+        "teams": score.get("teams") or [],
+        "status": score.get("status"),
+        "match_format": score.get("match_format"),
+        "start_time": score.get("start_time"),
+    }
+    _, envelope, headers, digest = _webhook_envelope(
+        match_id, fixture, score, webhook_secret
+    )
+    with _webhook_queue_lock:
+        pending = _pending_webhooks.get(key)
+        already_delivered = _last_pushed_hashes.get(key) == digest
+    if already_delivered:
         return result
 
-    payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
-    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    encoded_payload = base64.b64encode(body).decode("ascii")
-    envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
-    digest = hashlib.sha256(body).hexdigest()
-    if _last_pushed_hashes.get(str(match_id)) == digest:
+    if pending and pending.get("digest") == digest:
+        _deliver_pending_webhook(key, webhook_url)
         return result
 
-    timestamp = str(int(time.time()))
-    signed = (timestamp + "." + encoded_payload).encode("ascii")
-    signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
-    try:
-        response = requests.post(
-            webhook_url,
-            data=envelope.encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "X-Cricket-Timestamp": timestamp,
-                "X-Cricket-Signature": "sha256=" + signature,
-            },
-            timeout=2.5,
-        )
-        response.raise_for_status()
-        _last_pushed_hashes[str(match_id)] = digest
-        logger.info("BigDaddy score webhook delivered match_id=%s", match_id)
-    except requests.RequestException as exc:
-        # Do not mark as delivered; the next poll retries the same score.
-        logger.warning("BigDaddy score webhook failed match_id=%s: %s", match_id, exc)
+    _enqueue_webhook(key, envelope, headers, digest)
+    _deliver_pending_webhook(key, webhook_url)
     return result
 
 
 cricket_main.fetch_match_detail = _push_score_when_changed
-
-# Render runs one Gunicorn worker; start the provider poller once per process.
 cricket_main.start_live_score_poller()
 
 
@@ -102,7 +178,6 @@ def _discover_live_matches_loop():
         time.sleep(15)
 
 
-# In push mode the provider owns live-match discovery and score polling.
 if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
