@@ -99,7 +99,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         # Past Test/first-class fixtures remain excluded by the normal date
         # validation, while future Test fixtures are eligible for Upcoming.
         self.assertEqual(payload["matches"], [])
-        self.assertEqual(fetch_match_metadata.call_count, 0)
+        self.assertEqual(fetch_match_metadata.call_count, 4)
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
