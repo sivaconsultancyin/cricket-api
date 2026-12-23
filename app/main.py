@@ -186,7 +186,10 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
     legacy /score and /score/live endpoints report Data Not Found for player
     names and figures even though the HTML scorecard still exposed them.
     """
-    json_data, json_error = fetch_cricbuzz_match_json(match_id, on_score=on_score)
+    if callable(on_score):
+        json_data, json_error = fetch_cricbuzz_match_json(match_id, on_score=on_score)
+    else:
+        json_data, json_error = fetch_cricbuzz_match_json(match_id)
     if json_data and json_data.get("title"):
         needs_player_enrichment = (
             not json_data.get("batting") or not json_data.get("bowling")
