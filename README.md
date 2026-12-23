@@ -136,6 +136,34 @@ The provider continues polling Cricbuzz internally. It sends a signed HTTP POST 
 
 Do not commit the webhook secret or paste it into source control.
 
+### Dedicated Render live score + scorecard worker
+
+The API can run its Cricbuzz live-match discovery, score polling, Cricbuzz-only
+field recovery, and signed BigDaddy scorecard webhook delivery in a separate
+Render Background Worker process. This keeps those long-running loops out of
+the Flask/Gunicorn web process.
+
+1. Create a Render **Background Worker** from this same repository and branch.
+2. Set its start command to `python worker.py`.
+3. Configure `CRICKET_BACKGROUND_WORKER=1`, `BIGDADDY_WEBHOOK_URL`, and
+   `BIGDADDY_WEBHOOK_SECRET` on the Background Worker. Use the same webhook
+   URL and secret currently configured for the Cricket API.
+4. After the Background Worker is healthy and its logs show live-match
+   discovery and score refreshes, set `CRICKET_BACKGROUND_WORKER=0` on the
+   existing web service. This prevents duplicate Cricbuzz polling and duplicate
+   webhook sends. The web service continues serving API endpoints normally.
+
+The worker discovers live matches independently every 15 seconds and refreshes
+each discovered match through the existing bounded-concurrency three-second
+poller. Each changed live payload includes the full normalized scorecard
+(innings, batting, bowling, extras, fall of wickets, and recovered Cricbuzz
+fields where available); unchanged payloads are not pushed again. Missing
+values remain unknown if Cricbuzz cannot verify them. The worker uses Cricbuzz
+only and does not call ESPN.
+
+Do not run more than one Background Worker replica for the same webhook
+configuration; the in-memory deduplication and retry queue are process-local.
+
 License
 
 MIT – feel free to use and modify.
