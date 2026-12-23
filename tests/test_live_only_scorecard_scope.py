@@ -5,7 +5,7 @@ from app import main as cricket_main
 
 
 class LiveOnlyScorecardScopeTests(unittest.TestCase):
-    def test_upcoming_fixture_never_triggers_scorecard_enrichment(self):
+    def test_upcoming_fixture_uses_metadata_not_scorecard_enrichment(self):
         fixtures = [{
             "id": 179371,
             "teams": ["Unknown", "TBC"],
@@ -13,13 +13,14 @@ class LiveOnlyScorecardScopeTests(unittest.TestCase):
             "status": "Upcoming",
         }]
 
+        detail = {"match_id": 179371, "teams": ["Team A", "Team B"]}
         with patch.object(cricket_main, "fetch_match_detail") as fetch_scorecard, patch.object(
-            cricket_main, "fetch_match_metadata", return_value=(None, None, "unused")
+            cricket_main, "fetch_match_metadata", return_value=(object(), detail, None)
         ) as fetch_metadata:
             result = cricket_main.enrich_missing_team_metadata(fixtures)
 
         fetch_scorecard.assert_not_called()
-        fetch_metadata.assert_not_called()
+        fetch_metadata.assert_called_once_with(179371)
         self.assertEqual(result[0]["status"], "Upcoming")
 
     def test_live_fixture_can_use_scorecard_to_resolve_missing_teams(self):
