@@ -174,14 +174,20 @@ def _push_score_when_changed(match_id, *args, **kwargs):
     return result
 
 
-cricket_main.fetch_match_detail = _push_score_when_changed
+# Only the dedicated worker may send provider webhooks. The web service
+# still performs Cricbuzz recovery for on-demand API reads, but must not
+# create a second webhook stream when CRICKET_BACKGROUND_WORKER=0.
+BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", "1").strip().lower() in {
+    "1", "true", "yes", "on"
+}
+cricket_main.fetch_match_detail = (
+    _push_score_when_changed if BACKGROUND_WORKER_ENABLED
+    else _fetch_with_cricbuzz_recovery
+)
 
 # Keep provider polling out of the web process when a dedicated Render
 # Background Worker is configured. Default to enabled for backwards
 # compatibility until CRICKET_BACKGROUND_WORKER=0 is set on the web service.
-BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", "1").strip().lower() in {
-    "1", "true", "yes", "on"
-}
 if BACKGROUND_WORKER_ENABLED:
     cricket_main.start_live_score_poller()
 else:
