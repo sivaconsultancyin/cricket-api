@@ -53,7 +53,11 @@ def enrich_missing_team_metadata(matches, limit=20):
                 enriched[match_id] = teams
 
     for match in matches:
-        teams = enriched.get(int(match.get("id", 0)))
+        try:
+            match_id = int(match.get("id", 0))
+        except (TypeError, ValueError):
+            continue
+        teams = enriched.get(match_id)
         if teams and len(match.get("teams") or []) < 2:
             match["teams"] = teams
             if not match.get("title"):
@@ -550,8 +554,7 @@ def create_app():
             ))
             date_key = item.get("match_date") or str(item.get("start_time") or "")[:10]
             format_key = str(item.get("match_format") or "").upper()
-            series_key = re.sub(r"[^a-z0-9]", "", str(item.get("series") or "").lower())
-            identity = (teams_key, date_key, format_key, series_key)
+            identity = (teams_key, date_key, format_key)
             if len(teams_key) < 2 or not date_key:
                 identity = ("source-id", str(item.get("source") or "Cricbuzz"), str(item.get("id")))
             existing = deduplicated.get(identity)
