@@ -17,8 +17,7 @@ from .scraper import (
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
-    clean_team_name,
-    is_test_match
+    clean_team_name
 )
 
 def _team_name_is_unresolved(name):
@@ -804,21 +803,6 @@ def create_app():
         )
         scheduled = []
         rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
-
-        # Upcoming player fixtures intentionally exclude Test and first-class cricket.
-        # Keep long-running Test reconciliation confined to /live-matches, where
-        # verified live Tests may still be returned for score updates.
-        def is_excluded_multi_day_fixture(match):
-            raw_format = str(match.get("match_format") or "").replace("_", " ").replace("-", " ")
-            return is_test_match(
-                match.get("title"),
-                {"matchFormat": raw_format},
-            )
-
-        excluded_multi_day = sum(1 for match in matches if is_excluded_multi_day_fixture(match))
-        matches = [match for match in matches if not is_excluded_multi_day_fixture(match)]
-        if excluded_multi_day:
-            logger.info("Upcoming Test/first-class fixtures excluded=%s", excluded_multi_day)
 
         # Enrich team-less schedule cards before the validation loop rejects them.
         matches = enrich_missing_team_metadata(matches)
