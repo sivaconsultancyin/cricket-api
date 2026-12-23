@@ -541,12 +541,13 @@ def fetch_cricbuzz_match_json(match_id, on_score=None):
         logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
-    early_data = parse_cricbuzz_json(match_id, scorecard, scorecard)
-    if early_data and early_data.get("title") and callable(on_score):
-        try:
-            on_score(early_data)
-        except Exception:
-            logger.exception("Early live-score callback failed match_id=%s", match_id)
+    if callable(on_score):
+        early_data = parse_cricbuzz_json(match_id, scorecard, scorecard)
+        if early_data and early_data.get("title"):
+            try:
+                on_score(early_data)
+            except Exception:
+                logger.exception("Early live-score callback failed match_id=%s", match_id)
 
     # Commentary enriches the scorecard, but must not delay first score push.
     commentary, commentary_error = fetch_json(commentary_url)
