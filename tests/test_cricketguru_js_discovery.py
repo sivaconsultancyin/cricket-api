@@ -54,8 +54,10 @@ class CricketGuruJavaScriptDiscoveryTests(unittest.TestCase):
         self.assertIn("firebase_auth", hints)
         self.assertIn("identity_token_flow", hints)
         self.assertIn("bearer_authorization", hints)
-        self.assertNotIn("token", " ".join(hints))
-        self.assertNotIn("Bearer", " ".join(hints))
+        serialized_hints = " ".join(hints)
+        self.assertNotIn("secret-value", serialized_hints)
+        self.assertNotIn("actual-access-token", serialized_hints)
+        self.assertNotIn("Bearer ", serialized_hints)
 
     def test_detects_basic_and_cookie_auth_patterns(self):
         source = """
