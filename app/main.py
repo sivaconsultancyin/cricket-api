@@ -9,7 +9,6 @@ from flask_cors import CORS
 from markupsafe import escape
 
 from .config import Config
-from .crex_provider import fetch_crex_upcoming
 from .utils import setup_logging, success_response, error_response, json_error_response
 from .scraper import (
     fetch_page,
@@ -53,11 +52,7 @@ def enrich_missing_team_metadata(matches, limit=20):
                 enriched[match_id] = teams
 
     for match in matches:
-        try:
-            match_id = int(match.get("id", 0))
-        except (TypeError, ValueError):
-            continue
-        teams = enriched.get(match_id)
+        teams = enriched.get(int(match.get("id", 0)))
         if teams and len(match.get("teams") or []) < 2:
             match["teams"] = teams
             if not match.get("title"):
@@ -530,48 +525,13 @@ def create_app():
         # Reuse the same provider snapshot as the live feed. This prevents
         # multiple app polls from creating parallel schedule scrapes.
         soup, matches, error = get_schedule_snapshot()
-        try:
-            crex_matches = fetch_crex_upcoming()
-        except Exception:
-            logger.exception("CREX upcoming fixture provider failed")
-            crex_matches = []
 
-        if soup is None and not crex_matches:
+        if soup is None:
             if error == "timeout":
-                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricket schedule providers are not responding')
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz schedule is not responding')
             elif error == "connection_error":
-                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to cricket schedule providers')
+                return error_response(503, 'SERVICE_UNAVAILABLE', 'Cannot connect to Cricbuzz schedule')
             return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch cricket schedule')
-
-        # Combine providers before validation and pagination so CREX fixtures
-        # participate in the same all-format upcoming list.
-        matches = list(matches or []) + list(crex_matches or [])
-        deduplicated = {}
-        for item in matches:
-            teams_key = tuple(sorted(
-                re.sub(r"[^a-z0-9]", "", str(team).lower())
-                for team in (item.get("teams") or [])[:2]
-            ))
-            date_key = item.get("match_date") or str(item.get("start_time") or "")[:10]
-            format_key = str(item.get("match_format") or "").upper()
-            identity = (teams_key, date_key, format_key)
-            if len(teams_key) < 2 or not date_key:
-                identity = ("source-id", str(item.get("source") or "Cricbuzz"), str(item.get("id")))
-            existing = deduplicated.get(identity)
-            if existing is None:
-                deduplicated[identity] = item
-            else:
-                # Keep the original Cricbuzz numeric ID for its score routes,
-                # while retaining CREX's own provider ID for traceability.
-                existing.setdefault("alternate_sources", []).append({
-                    "source": item.get("source"),
-                    "provider_match_id": item.get("provider_match_id") or item.get("id"),
-                    "match_url": item.get("match_url"),
-                })
-                if item.get("source") == "CREX":
-                    existing["crex_match_id"] = item.get("provider_match_id")
-                    existing["crex_match_url"] = item.get("match_url")
-        matches = list(deduplicated.values())
 
         # Paginate the complete fixture list, not just the first eight cards.
         # Keep a conservative page size to protect the free Render worker.
@@ -700,7 +660,7 @@ def create_app():
 
         result = []
         for match in page_matches:
-            detail = details_by_id.get(int(match['id'])) if str(match.get('id', '')).isdigit() else None
+            detail = details_by_id.get(int(match['id']))
             title = (detail or {}).get('title') or match.get('title') or ''
             teams = match.get('teams') or []
             if len(teams) < 2 and detail and len(detail.get('teams') or []) >= 2:
@@ -709,20 +669,13 @@ def create_app():
             start_time = match.get('start_time') or ((detail or {}).get('start_time'))
             try:
                 result.append({
-                    'id': int(match['id']) if str(match.get('id', '')).isdigit() else str(match['id']),
+                    'id': int(match['id']),
                     'teams': teams,
                     'title': title,
                     'status': 'Upcoming',
                     'match_format': match.get('match_format'),
                     'start_time': start_time,
-                    'match_date': _match_date_iso(start_time) or match.get('match_date'),
-                    'source': match.get('source') or 'Cricbuzz',
-                    'provider_match_id': match.get('provider_match_id'),
-                    'series': match.get('series'),
-                    'match_url': match.get('match_url'),
-                    'crex_match_id': match.get('crex_match_id'),
-                    'crex_match_url': match.get('crex_match_url'),
-                    'alternate_sources': match.get('alternate_sources', [])
+                    'match_date': _match_date_iso(start_time) or match.get('match_date')
                 })
             except (KeyError, TypeError, ValueError):
                 logger.warning("Skipping malformed upcoming match entry: %s", match)
