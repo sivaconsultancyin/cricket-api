@@ -178,7 +178,7 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     return matches
 
 
-def fetch_match_detail(match_id, include_start_time=False):
+def fetch_match_detail(match_id, include_start_time=False, on_score=None):
     """Prefer Cricbuzz JSON and enrich missing player rows from match-centre HTML.
 
     Cricbuzz's scorecard JSON can contain the innings total while omitting the
@@ -186,7 +186,7 @@ def fetch_match_detail(match_id, include_start_time=False):
     legacy /score and /score/live endpoints report Data Not Found for player
     names and figures even though the HTML scorecard still exposed them.
     """
-    json_data, json_error = fetch_cricbuzz_match_json(match_id)
+    json_data, json_error = fetch_cricbuzz_match_json(match_id, on_score=on_score)
     if json_data and json_data.get("title"):
         needs_player_enrichment = (
             not json_data.get("batting") or not json_data.get("bowling")
