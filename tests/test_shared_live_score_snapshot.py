@@ -11,6 +11,9 @@ class SharedLiveScoreSnapshotTests(unittest.TestCase):
         self.match_id = 179250
         with main._live_score_snapshots_lock:
             main._live_score_snapshots.pop(self.match_id, None)
+        with main._live_match_ids_lock:
+            self.previous_live_ids = list(main._live_match_ids)
+            main._live_match_ids[:] = [self.match_id]
         self.detail = (
             object(),
             {
@@ -40,6 +43,8 @@ class SharedLiveScoreSnapshotTests(unittest.TestCase):
     def tearDown(self):
         with main._live_score_snapshots_lock:
             main._live_score_snapshots.pop(self.match_id, None)
+        with main._live_match_ids_lock:
+            main._live_match_ids[:] = self.previous_live_ids
 
     @patch("app.main.fetch_match_detail")
     def test_first_cache_miss_is_shared_by_subsequent_routes(self, fetch_detail):

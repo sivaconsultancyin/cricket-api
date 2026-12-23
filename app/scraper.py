@@ -558,7 +558,7 @@ def fetch_cricbuzz_match_json(match_id, on_score=None):
         logger.debug("Match %s commentary feed unavailable: %s", match_id, commentary_error)
     data = parse_cricbuzz_json(match_id, live_payload, scorecard)
     if data and data.get("title"):
-        logger.info("Match %s live score parsed from scorecard JSON", match_id)
+        logger.info("Match %s scorecard JSON parsed", match_id)
         return data, None
 
     logger.info("Match %s scorecard JSON did not contain usable match data", match_id)

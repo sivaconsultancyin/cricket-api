@@ -34,6 +34,16 @@ def _match_has_unresolved_teams(match):
     teams = match.get("teams") or []
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
 
+def _is_live_match_status(status):
+    """Accept only explicit in-progress provider states for scorecard work."""
+    value = re.sub(r"\s+", " ", str(status or "")).strip().casefold()
+    if value == "live":
+        return True
+    return bool(re.search(
+        r"\b(in progress|innings break|stumps|lunch|tea|drinks|bad light|rain delay)\b",
+        value,
+    ))
+
 
 def _normalized_team_label(name):
     """Normalize team labels for title/team consistency checks."""
@@ -96,7 +106,7 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     def enrich(candidate):
         match_id, _match = candidate
         try:
-            _, detail, error = fetch_match_detail(match_id)
+            _, detail, error = fetch_match_metadata(match_id)
             returned_id = (detail or {}).get("match_id")
             if returned_id is not None and str(returned_id) != str(match_id):
                 logger.warning(
@@ -314,6 +324,47 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
     return None, None, last_error
 
 
+def fetch_match_metadata(match_id):
+    """Fetch fixture metadata without touching Cricbuzz scorecard endpoints."""
+    soup, error = fetch_page(
+        f"{Config.CRICBUZZ_URL}/cricket-match-facts/{match_id}"
+    )
+    if soup is None:
+        return None, None, error or "match_metadata_unavailable"
+    if not callable(getattr(soup, "find", None)):
+        return None, None, "invalid_match_metadata_response"
+
+    canonical = soup.find("link", rel="canonical")
+    og_url = soup.find("meta", property="og:url")
+    page_url = (
+        (canonical.get("href") if canonical else None)
+        or (og_url.get("content") if og_url else None)
+        or ""
+    )
+    page_id_match = re.search(
+        r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
+        page_url,
+        re.I,
+    )
+    if page_id_match and int(page_id_match.group(1)) != int(match_id):
+        logger.warning(
+            "Match metadata rejected mismatched provider ID requested=%s returned=%s",
+            match_id, page_id_match.group(1)
+        )
+        return None, None, "match_id_mismatch"
+
+    extracted = extract_match_data(soup)
+    metadata = {
+        "match_id": int(match_id),
+        "title": extracted.get("title"),
+        "teams": (extracted.get("teams") or [])[:2],
+        "status": extracted.get("status"),
+        "start_time": extracted.get("start_time")
+            or extract_start_time_from_match_page(soup),
+    }
+    return soup, metadata, None
+
+
 # Setup logging
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -349,6 +400,11 @@ def get_polled_match_detail(match_id):
     scraping Cricbuzz and returning different balls/overs for the same poll.
     """
     normalized_id = int(match_id)
+    with _live_match_ids_lock:
+        is_live = normalized_id in _live_match_ids
+    if not is_live:
+        return None, None, "match_not_live"
+
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
         fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
@@ -363,6 +419,10 @@ def get_polled_match_detail(match_id):
         if snapshot:
             return snapshot[0], snapshot[1], snapshot[2]
 
+        with _live_match_ids_lock:
+            is_live = normalized_id in _live_match_ids
+        if not is_live:
+            return None, None, "match_not_live"
         result = fetch_match_detail(normalized_id)
         soup, data, error = result
         if soup is not None and data:
@@ -610,22 +670,19 @@ def create_app():
             else:
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
-        # The homepage is the primary live feed. Test matches can disappear
-        # from it when Cricbuzz leaves their schedule card labeled Upcoming
-        # for several days, so reconcile only recent Test candidates from the
-        # all-categories schedule. Bound both candidate count and concurrency
-        # to protect the free Render worker from an unbounded N+1 scrape.
-        from datetime import datetime, timezone, timedelta
         matches = extract_live_matches(soup)
         matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
             try:
-                if str(item.get('status', '')).strip().lower() == 'live':
-                    by_id[int(item['id'])] = item
+                if _is_live_match_status(item.get("status")):
+                    by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
 
+        # Reconcile older Test fixtures through the match-facts endpoint only.
+        # This preserves status validation without fetching their scorecards.
+        from datetime import datetime, timezone, timedelta
         schedule_soup, schedule_matches, schedule_error = get_schedule_snapshot()
         if schedule_soup is None:
             logger.warning("Could not reconcile long-running Test matches: %s", schedule_error)
@@ -645,10 +702,10 @@ def create_app():
                     continue
                 if now - timedelta(days=5) <= started <= now and match_id not in by_id:
                     candidates.append(item)
-            # At most six targeted Test lookups, with no more than three
-            # concurrent upstream requests.
+
             def inspect_test(item):
-                return item, fetch_match_detail(int(item["id"]))
+                return item, fetch_match_metadata(int(item["id"]))
+
             if candidates:
                 with ThreadPoolExecutor(max_workers=3) as executor:
                     futures = [executor.submit(inspect_test, item) for item in candidates[:6]]
@@ -661,11 +718,9 @@ def create_app():
                             completed = bool(re.search(
                                 r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", status
                             ))
-                            live = bool(
-                                detail.get("scorecard_available")
-                                or detail.get("current_score")
-                                or re.search(r"\b(live|in progress|innings break|day.?[1-5])\b", status)
-                            )
+                            live = bool(re.search(
+                                r"\b(live|in progress|innings break|day.?[1-5])\b", status
+                            ))
                             if completed or not live:
                                 continue
                             match_id = int(item["id"])
@@ -673,10 +728,11 @@ def create_app():
                                 **item,
                                 "title": detail.get("title") or item.get("title") or "",
                                 "teams": detail.get("teams") or item.get("teams") or [],
-                                "status": "live",                                "start_time": item.get("start_time") or detail.get("start_time"),
+                                "status": "live",
+                                "start_time": item.get("start_time") or detail.get("start_time"),
                             }
                         except Exception:
-                            logger.exception("Long-running Test reconciliation failed")
+                            logger.exception("Long-running Test metadata reconciliation failed")
 
         clean_matches = []
         for m in by_id.values():
@@ -780,28 +836,24 @@ def create_app():
                 parsed_start = datetime.combine(source_date, datetime.min.time(), tzinfo=timezone.utc)
             is_test = str(match.get("match_format") or "").strip().upper() in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}
             if parsed_start <= now:
-                # A Test can remain in progress for up to five days. Never
-                # discard it solely because its scheduled start is in the past:
-                # consult the authoritative match-centre before classifying it.
+                # Long-running Test status is checked through match facts, never
+                # through the scorecard endpoint.
                 if is_test and parsed_start >= now - timedelta(days=5):
                     try:
-                        detail_soup, detail, detail_error = fetch_match_detail(int(match["id"]))
+                        detail_soup, detail, detail_error = fetch_match_metadata(int(match["id"]))
                     except Exception:
-                        logger.exception("Test match status lookup failed for %s", match.get("id"))
+                        logger.exception("Test match metadata lookup failed for %s", match.get("id"))
                         detail, detail_error = None, "lookup_error"
                     detail_status = str((detail or {}).get("status") or "").strip().lower()
                     completed = bool(re.search(r"\b(complete|completed|result|won|drawn|abandoned|no result)\b", detail_status))
-                    live_evidence = bool(
-                        (detail or {}).get("scorecard_available")
-                        or (detail or {}).get("current_score")
-                        or re.search(r"\b(live|in progress|innings break|day.?[1-5])\b", detail_status)
-                    )
+                    live_evidence = bool(re.search(
+                        r"\b(live|in progress|innings break|day.?[1-5])\b", detail_status
+                    ))
                     if completed:
                         rejected["completed_test"] = rejected.get("completed_test", 0) + 1
                     elif live_evidence:
                         rejected["live_test"] = rejected.get("live_test", 0) + 1
                     else:
-                        # Unknown/failed detail must not be mislabeled Upcoming.
                         rejected["unverified_test"] = rejected.get("unverified_test", 0) + 1
                     continue
                 rejected["not_upcoming"] += 1
@@ -819,10 +871,11 @@ def create_app():
         start_index = (page - 1) * per_page
         page_matches = scheduled[start_index:start_index + per_page]
 
-        # Resolve missing team labels/times for at most six records per page.
+        # Resolve missing fixture metadata through the match-facts page only.
+        # This endpoint is separate from the live scorecard API.
         def enrich(match):
-            match_id = int(match['id'])
-            detail_soup, detail, detail_error = fetch_match_detail(match_id, include_start_time=True)
+            match_id = int(match["id"])
+            detail_soup, detail, detail_error = fetch_match_metadata(match_id)
             returned_id = (detail or {}).get("match_id")
             if returned_id is not None and str(returned_id) != str(match_id):
                 logger.warning(
@@ -831,17 +884,21 @@ def create_app():
                 )
                 return match_id, None
             if detail_soup is None:
-                logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
+                logger.warning(
+                    "Upcoming metadata enrichment failed for match %s: %s",
+                    match_id, detail_error
+                )
                 return match_id, None
             return match_id, detail
+
         incomplete = [
-            m for m in page_matches
-            if len(m.get('teams') or []) < 2 or not m.get('start_time')
+            match for match in page_matches
+            if len(match.get("teams") or []) < 2 or not match.get("start_time")
         ][:6]
         details_by_id = {}
         if incomplete:
             with ThreadPoolExecutor(max_workers=3) as executor:
-                futures = [executor.submit(enrich, m) for m in incomplete]
+                futures = [executor.submit(enrich, match) for match in incomplete]
                 for future in as_completed(futures):
                     try:
                         match_id, detail = future.result()
@@ -852,13 +909,13 @@ def create_app():
 
         result = []
         for match in page_matches:
-            detail = details_by_id.get(int(match['id']))
-            title = (detail or {}).get('title') or match.get('title') or ''
-            teams = match.get('teams') or []
-            if len(teams) < 2 and detail and len(detail.get('teams') or []) >= 2:
-                teams = detail['teams'][:2]
+            detail = details_by_id.get(int(match["id"]))
+            title = (detail or {}).get("title") or match.get("title") or ""
+            teams = match.get("teams") or []
+            if len(teams) < 2 and detail and len(detail.get("teams") or []) >= 2:
+                teams = detail["teams"][:2]
             teams = [clean_team_name(name) for name in teams[:2]]
-            start_time = match.get('start_time') or ((detail or {}).get('start_time'))
+            start_time = match.get("start_time") or ((detail or {}).get("start_time"))
             try:
                 result.append({
                     'id': int(match['id']),
