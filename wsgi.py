@@ -185,7 +185,17 @@ def _push_score_when_changed(match_id, *args, **kwargs):
     for field in ("batting", "bowling", "innings", "innings_scores", "extras",
                   "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details"):
         live_score.pop(field, None)
-    for event_type, event_score in (("live_score", live_score), ("scorecard", score)):
+    events = [("live_score", live_score)]
+    has_scorecard_data = bool(
+        score.get("scorecard_available")
+        or score.get("batting")
+        or score.get("bowling")
+        or score.get("innings")
+        or score.get("innings_scores")
+    )
+    if has_scorecard_data:
+        events.append(("scorecard", score))
+    for event_type, event_score in events:
         _, envelope, headers, digest = _webhook_envelope(
             match_id, fixture, event_score, webhook_secret, event_type=event_type
         )
