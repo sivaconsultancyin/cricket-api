@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 
 from app.crex_provider import (
     _extract_full_teams,
+    _enrich_match,
     fetch_crex_upcoming,
     _extract_series,
     _format_from_text,
@@ -60,6 +61,25 @@ class CrexUpcomingProviderTests(unittest.TestCase):
         self.assertEqual(_format_from_text("65th List A, Vijay Hazare Trophy"), "LIST_A")
         self.assertEqual(_format_from_text("2nd Test Match"), "TEST")
         self.assertEqual(_extract_series("10th T20, BBL 2026-27 Sydney Thunder", "Sydney Thunder"), "BBL 2026-27")
+
+    def test_match_page_enrichment_returns_full_teams_and_series(self):
+        class FakeResponse:
+            text = '<meta property="og:title" content="Adelaide Strikers vs Sydney Thunder 10th-Match Big Bash League 2026-27 Live Score, Match Info">'
+            def raise_for_status(self):
+                return None
+
+        row = {
+            "id": "CREX-130A",
+            "provider_match_id": "130A",
+            "match_url": "https://crex.com/cricket-live-score/ads-vs-syt-match-130A",
+            "card_text": "Adelaide Strikers 8:15 AM 10th T20, BBL 2026-27 Sydney Thunder",
+            "match_format": "T20",
+            "start_time": "2026-12-23T08:15:00+05:30",
+        }
+        with patch("app.crex_provider.requests.get", return_value=FakeResponse()):
+            enriched = _enrich_match(row)
+        self.assertEqual(enriched["teams"], ["Adelaide Strikers", "Sydney Thunder"])
+        self.assertEqual(enriched["series"], "BBL 2026-27")
 
     def test_series_label_excludes_away_team_name(self):
         self.assertEqual(
