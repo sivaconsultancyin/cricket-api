@@ -5,7 +5,8 @@ import json
 import logging
 import os
 import time
-from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock, Thread
 
 import requests
 
@@ -41,7 +42,10 @@ _original_fetch_match_detail = cricket_main.fetch_match_detail
 
 
 def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
-    soup, score, error = _original_fetch_match_detail(match_id, *args, **kwargs)
+    on_score = kwargs.pop("_on_score", None)
+    soup, score, error = _original_fetch_match_detail(
+        match_id, *args, on_score=on_score, **kwargs
+    )
     # Match-centre detail is also fetched while reconciling scheduled Test
     # fixtures. Do not run expensive live-data recovery for previews or results.
     fixture = _latest_fixtures.get(str(match_id)) or {}
@@ -77,9 +81,11 @@ def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
     key = str(match_id)
     with _webhook_queue_lock:
         if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
-            oldest = min(_pending_webhooks, key=lambda item: _pending_webhooks[item]["created_at"])
-            logger.error("Webhook retry queue full; evicting oldest pending match_id=%s", oldest)
-            _pending_webhooks.pop(oldest, None)
+            logger.error(
+                "Webhook retry queue full; preserving existing pending updates and rejecting match_id=%s",
+                key,
+            )
+            return False
         current = _pending_webhooks.get(key)
         attempts = current["attempts"] if current else 0
         _pending_webhooks[key] = {
@@ -90,6 +96,7 @@ def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
             "created_at": current["created_at"] if current else now,
             "next_attempt_at": now,
         }
+    return True
 
 
 def _deliver_pending_webhook(match_id, webhook_url, now=None):
@@ -130,47 +137,96 @@ def _deliver_pending_webhook(match_id, webhook_url, now=None):
     return True
 
 
-def _push_score_when_changed(match_id, *args, **kwargs):
-    result = _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs)
-    soup, score, error = result
-    if soup is None or not isinstance(score, dict):
-        return result
+def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
+    """Deliver due score updates independently from Cricbuzz polling.
 
-    # Only publish active live scores. Upcoming fixtures and completed
-    # scorecards must never be sent through the live-score webhook.
-    fixture = _latest_fixtures.get(str(match_id)) or {}
-    if not is_confirmed_live_match(score, fixture):
-        return result
+    Provider fetch/scorecard parsing must never wait for a slow backend webhook.
+    Bound concurrent deliveries so retries cannot exhaust the worker.
+    """
+    now = time.time() if now is None else now
+    with _webhook_queue_lock:
+        due_ids = sorted(
+            (
+                match_id for match_id, item in _pending_webhooks.items()
+                if item["next_attempt_at"] <= now
+            ),
+            key=lambda match_id: _pending_webhooks[match_id]["next_attempt_at"],
+        )[:max(1, max_workers)]
+    if not due_ids:
+        return 0
 
+    delivered = 0
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(due_ids)))) as executor:
+        futures = [
+            executor.submit(_deliver_pending_webhook, match_id, webhook_url, now)
+            for match_id in due_ids
+        ]
+        for future in futures:
+            try:
+                if future.result():
+                    delivered += 1
+            except Exception:
+                logger.exception("Unexpected score webhook delivery worker error")
+    return delivered
+
+
+def _webhook_delivery_loop():
+    """Drain signed live score + full scorecard updates without blocking polling."""
     webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
-    webhook_secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    if not webhook_url or not webhook_secret:
-        return result
+    if not webhook_url:
+        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL missing")
+        return
+    logger.info("Priority score webhook delivery loop started max_concurrent=3")
+    while True:
+        _deliver_due_webhooks_once(webhook_url, max_workers=3)
+        time.sleep(0.25)
 
-    key = str(match_id)
-    fixture = _latest_fixtures.get(key) or {
-        "id": key,
+
+def _queue_live_score_payload(match_id, score):
+    """Coalesce the newest live score/scorecard snapshot for one match."""
+    if not isinstance(score, dict):
+        return False
+    fixture = _latest_fixtures.get(str(match_id)) or {
+        "id": str(match_id),
         "title": score.get("title"),
         "teams": score.get("teams") or [],
         "status": score.get("status"),
         "match_format": score.get("match_format"),
         "start_time": score.get("start_time"),
     }
+    if not is_confirmed_live_match(score, fixture):
+        return False
+    webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+    webhook_secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+    if not webhook_url or not webhook_secret:
+        return False
+
     _, envelope, headers, digest = _webhook_envelope(
         match_id, fixture, score, webhook_secret
     )
+    key = str(match_id)
     with _webhook_queue_lock:
         pending = _pending_webhooks.get(key)
         already_delivered = _last_pushed_hashes.get(key) == digest
-    if already_delivered:
-        return result
+    if already_delivered or (pending and pending.get("digest") == digest):
+        return True
+    return _enqueue_webhook(key, envelope, headers, digest)
 
-    if pending and pending.get("digest") == digest:
-        _deliver_pending_webhook(key, webhook_url)
-        return result
 
-    _enqueue_webhook(key, envelope, headers, digest)
-    _deliver_pending_webhook(key, webhook_url)
+def _push_score_when_changed(match_id, *args, **kwargs):
+    # Publish the first usable scorecard JSON immediately, before the separate
+    # commentary feed and any HTML/field-recovery requests are attempted.
+    def publish_early(score):
+        _queue_live_score_payload(match_id, score)
+
+    result = _fetch_with_cricbuzz_recovery(
+        match_id, *args, _on_score=publish_early, **kwargs
+    )
+    soup, score, error = result
+    if soup is not None and isinstance(score, dict):
+        # This second snapshot supersedes the early one when commentary or
+        # recovery supplied additional scorecard fields.
+        _queue_live_score_payload(match_id, score)
     return result
 
 
@@ -213,6 +269,7 @@ def _discover_live_matches_loop():
 if BACKGROUND_WORKER_ENABLED:
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+    Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
     logger.info("Dedicated live score + scorecard push worker loops enabled")
 
 if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():

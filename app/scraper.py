@@ -527,10 +527,12 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
     }
 
 
-def fetch_cricbuzz_match_json(match_id):
-    """Fetch the scorecard plus the optional latest ball-by-ball commentary feed.
+def fetch_cricbuzz_match_json(match_id, on_score=None):
+    """Fetch Cricbuzz scorecard first, publish its score, then enrich commentary.
 
-    Commentary is best-effort so an unavailable feed never blocks the scorecard.
+    The optional callback receives the first usable scorecard snapshot before
+    the separate commentary request starts. Callback failures are isolated
+    from provider fetching and the final enriched response remains unchanged.
     """
     url = f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
     commentary_url = f"{Config.CRICBUZZ_URL}/api/mcenter/comm/{match_id}"
@@ -539,8 +541,15 @@ def fetch_cricbuzz_match_json(match_id):
         logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
-    # Cricbuzz's match-centre commentary feed includes the latest delivery events.
-    # It is optional: retain the scorecard path when the feed is unavailable.
+    if callable(on_score):
+        early_data = parse_cricbuzz_json(match_id, scorecard, scorecard)
+        if early_data and early_data.get("title"):
+            try:
+                on_score(early_data)
+            except Exception:
+                logger.exception("Early live-score callback failed match_id=%s", match_id)
+
+    # Commentary enriches the scorecard, but must not delay first score push.
     commentary, commentary_error = fetch_json(commentary_url)
     live_payload = dict(scorecard)
     if isinstance(commentary, dict):
