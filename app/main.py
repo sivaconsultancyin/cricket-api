@@ -36,11 +36,11 @@ def _match_has_unresolved_teams(match):
 
 def _is_live_match_status(status):
     """Accept only explicit in-progress provider states for scorecard work."""
-    value = re.sub(r"\\s+", " ", str(status or "")).strip().casefold()
+    value = re.sub(r"\s+", " ", str(status or "")).strip().casefold()
     if value == "live":
         return True
     return bool(re.search(
-        r"\\b(in progress|innings break|stumps|lunch|tea|drinks|bad light|rain delay)\\b",
+        r"\b(in progress|innings break|stumps|lunch|tea|drinks|bad light|rain delay)\b",
         value,
     ))
 
