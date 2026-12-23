@@ -87,11 +87,17 @@ class CrexUpcomingProviderTests(unittest.TestCase):
             "BBL 2026-27",
         )
 
-    def test_fetch_is_disabled_without_explicit_operator_flag(self):
+    def test_fetch_reads_schedule_without_environment_flag(self):
+        class FakeResponse:
+            text = "<html><body>No fixtures</body></html>"
+            def raise_for_status(self):
+                return None
+
         with patch.dict("os.environ", {}, clear=True):
-            with patch("app.crex_provider.requests.get") as get:
+            with patch("app.crex_provider.requests.get", return_value=FakeResponse()) as get:
                 self.assertEqual(fetch_crex_upcoming(), [])
-                get.assert_not_called()
+                get.assert_called_once()
+                self.assertEqual(get.call_args.args[0], "https://crex.com/schedule")
 
     def test_december_schedule_heading_rolls_january_date_into_next_year(self):
         html = """
