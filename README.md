@@ -155,11 +155,14 @@ the Flask/Gunicorn web process.
 
 The worker discovers live matches independently every 15 seconds and refreshes
 each discovered match through the existing bounded-concurrency three-second
-poller. Each changed live payload includes the full normalized scorecard
-(innings, batting, bowling, extras, fall of wickets, and recovered Cricbuzz
-fields where available); unchanged payloads are not pushed again. Missing
-values remain unknown if Cricbuzz cannot verify them. The worker uses Cricbuzz
-only and does not call ESPN.
+poller. Each match publishes two independently deduplicated events: a compact
+`live_score` event first, followed by a detailed `scorecard` event only after
+BigDaddy accepts the matching live-score snapshot. The delivery loop drains
+currently due live-score events before starting scorecards, and scorecard
+retries cannot block live-score polling. Scorecard availability is detected
+from actual detail fields (including extras and fall of wickets), not only a
+boolean availability flag. Missing values remain unknown if Cricbuzz cannot
+verify them. The worker uses Cricbuzz only and does not call ESPN.
 
 Do not run more than one Background Worker replica for the same webhook
 configuration; the in-memory deduplication and retry queue are process-local.
