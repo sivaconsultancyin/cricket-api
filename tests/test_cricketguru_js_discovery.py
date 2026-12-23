@@ -1,6 +1,4 @@
 import unittest
-from unittest.mock import Mock, patch
-
 from app.cricketguru_js_discovery import _clean_candidate, _extract_api_candidates
 
 
