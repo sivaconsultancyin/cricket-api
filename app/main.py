@@ -362,6 +362,11 @@ def get_polled_match_detail(match_id):
     scraping Cricbuzz and returning different balls/overs for the same poll.
     """
     normalized_id = int(match_id)
+    with _live_match_ids_lock:
+        is_live = normalized_id in _live_match_ids
+    if not is_live:
+        return None, None, "match_not_live"
+
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
         fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
