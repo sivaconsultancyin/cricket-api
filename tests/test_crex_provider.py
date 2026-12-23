@@ -7,6 +7,7 @@ from bs4 import BeautifulSoup
 
 from app.crex_provider import (
     _extract_full_teams,
+    fetch_crex_upcoming,
     _extract_series,
     _format_from_text,
     _slug_id,
@@ -58,7 +59,33 @@ class CrexUpcomingProviderTests(unittest.TestCase):
     def test_formats_and_series(self):
         self.assertEqual(_format_from_text("65th List A, Vijay Hazare Trophy"), "LIST_A")
         self.assertEqual(_format_from_text("2nd Test Match"), "TEST")
-        self.assertEqual(_extract_series("10th T20, BBL 2026-27"), "BBL 2026-27")
+        self.assertEqual(_extract_series("10th T20, BBL 2026-27 Sydney Thunder", "Sydney Thunder"), "BBL 2026-27")
+
+    def test_series_label_excludes_away_team_name(self):
+        self.assertEqual(
+            _extract_series("10th T20, BBL 2026-27 Sydney Thunder", "Sydney Thunder"),
+            "BBL 2026-27",
+        )
+
+    def test_fetch_is_disabled_without_explicit_operator_flag(self):
+        with patch.dict("os.environ", {}, clear=True):
+            with patch("app.crex_provider.requests.get") as get:
+                self.assertEqual(fetch_crex_upcoming(), [])
+                get.assert_not_called()
+
+    def test_december_schedule_heading_rolls_january_date_into_next_year(self):
+        html = """
+        <h2>Fri, 1 Jan</h2>
+        <a href="/cricket-live-score/team-a-vs-team-b-match-jan01">
+          Team A 9:00 AM 1st T20, League Team B
+        </a>
+        """
+        rows = parse_crex_schedule(
+            html,
+            now=datetime(2026, 12, 23, tzinfo=ZoneInfo("Asia/Kolkata")),
+        )
+        self.assertEqual(rows[0]["match_date"], "2027-01-01")
+        self.assertEqual(rows[0]["start_time"], "2027-01-01T09:00:00+05:30")
 
     def test_match_slug_id(self):
         self.assertEqual(
