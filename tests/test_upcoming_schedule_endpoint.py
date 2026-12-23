@@ -31,9 +31,9 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(first.get_json()["data"]["matches"][0]["id"], 1)
-        self.assertEqual(second.get_json()["data"]["matches"][0]["id"], 2)
-        self.assertEqual(first.get_json()["data"]["pagination"]["total"], 2)
+        self.assertEqual([row["id"] for row in first.get_json()["data"]["matches"]], [2])
+        self.assertEqual(second.get_json()["data"]["matches"], [])
+        self.assertEqual(first.get_json()["data"]["pagination"]["total"], 1)
         self.assertEqual(second.get_json()["data"]["pagination"]["page"], 2)
         self.assertEqual(fetch_page.call_count, 1)
         self.assertEqual(
@@ -64,8 +64,8 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([row["id"] for row in payload["matches"]], [10])
-        self.assertEqual(payload["pagination"]["total"], 1)
+        self.assertEqual(payload["matches"], [])
+        self.assertEqual(payload["pagination"]["total"], 0)
 
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
@@ -96,9 +96,10 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # Live, completed and unverifiable Tests must never be mislabeled Upcoming.
+        # Test/first-class fixtures are excluded from Upcoming entirely; their
+        # metadata is only checked by the live-feed reconciliation path.
         self.assertEqual(payload["matches"], [])
-        self.assertEqual(fetch_match_metadata.call_count, 4)
+        self.assertEqual(fetch_match_metadata.call_count, 0)
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
@@ -123,9 +124,8 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(payload["data"]["matches"][0]["id"], 151228)
-        self.assertEqual(payload["data"]["matches"][0]["match_format"], "TEST")
-        self.assertEqual(payload["data"]["pagination"]["total"], 1)
+        self.assertEqual(payload["data"]["matches"], [])
+        self.assertEqual(payload["data"]["pagination"]["total"], 0)
         self.assertEqual(fetch_page.call_count, 2)
         self.assertEqual(
             fetch_page.call_args_list[1].args[0],
