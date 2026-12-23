@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+from app.config import Config
 from app.main import create_app, clear_schedule_cache
 
 
@@ -55,8 +56,16 @@ class LiveMatchesEndpointTests(unittest.TestCase):
             recovered = self.client.get("/live-matches")
 
         self.assertEqual(recovered.status_code, 200)
-        # First request fails on the homepage; retry fetches homepage and schedule.
-        self.assertEqual(fetch_page.call_count, 4)
+        # The failed response must not be cached: homepage discovery runs again
+        # on the recovery request. Schedule reconciliation may also request the
+        # desktop and mobile schedule pages, so assert the homepage specifically
+        # rather than coupling this test to the number of fallback requests.
+        homepage_url = f"{Config.CRICBUZZ_URL}/"
+        homepage_calls = [
+            call for call in fetch_page.call_args_list
+            if call.args and call.args[0] == homepage_url
+        ]
+        self.assertEqual(len(homepage_calls), 2)
 
 
     def tearDown(self):
