@@ -235,7 +235,14 @@ def _queue_live_score_payload(match_id, score):
         with _webhook_queue_lock:
             card_pending = _pending_webhooks.get(card_key)
             card_done = _last_pushed_hashes.get(card_key) == card_digest
-        if not card_done and not (card_pending and card_pending.get("digest") == card_digest):
+        if not card_done and card_pending and card_pending.get("digest") == card_digest:
+            # The card may be unchanged while the live score advances. Rebind
+            # its gate to the newest live snapshot so it cannot remain stuck.
+            with _webhook_queue_lock:
+                current_card = _pending_webhooks.get(card_key)
+                if current_card and current_card.get("digest") == card_digest:
+                    current_card["requires_live_digest"] = live_digest
+        elif not card_done:
             _enqueue_webhook(match_id, card_body, card_headers, card_digest,
                              event_type="scorecard", requires_live_digest=live_digest)
     return True
