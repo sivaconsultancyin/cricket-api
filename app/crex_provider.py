@@ -178,11 +178,11 @@ def _enrich_match(row, session=None):
 
 
 def _extract_series(text, away_team=None):
-    text = re.sub(r"\\s+", " ", str(text or "")).strip()
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
     if away_team and text.lower().endswith(str(away_team).lower()):
         text = text[:-len(str(away_team))].strip()
     match = re.search(
-        r"(?:\\d+(?:st|nd|rd|th)\\s+)?(?:T20I?|ODI|Test|List A|First Class|Hundred)[^,]*,\\s*(.+)$",
+        r"(?:\d+(?:st|nd|rd|th)\s+)?(?:T20I?|ODI|Test|List A|First Class|Hundred)[^,]*,\s*(.+)$",
         text, re.I
     )
     return match.group(1).strip() if match else None
