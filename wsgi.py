@@ -158,16 +158,21 @@ def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
     """
     now = time.time() if now is None else now
     with _webhook_queue_lock:
-        due_ids = sorted(
-            (
-                qkey for qkey, item in _pending_webhooks.items()
-                if item["next_attempt_at"] <= now and (
-                    item.get("event_type") == "live_score"
-                    or _last_pushed_hashes.get(str(item.get("match_id")) + ":live_score") == item.get("requires_live_digest")
-                )
-            ),
-            key=lambda qkey: (_pending_webhooks[qkey].get("priority", 0), _pending_webhooks[qkey]["next_attempt_at"]),
-        )[:max(1, max_workers)]
+        due_live = sorted(
+            (qkey for qkey, item in _pending_webhooks.items()
+             if item.get("event_type") == "live_score" and item["next_attempt_at"] <= now),
+            key=lambda qkey: _pending_webhooks[qkey]["next_attempt_at"],
+        )
+        due_scorecards = sorted(
+            (qkey for qkey, item in _pending_webhooks.items()
+             if item.get("event_type") == "scorecard"
+             and item["next_attempt_at"] <= now
+             and _last_pushed_hashes.get(str(item.get("match_id")) + ":live_score")
+                 == item.get("requires_live_digest")),
+            key=lambda qkey: _pending_webhooks[qkey]["next_attempt_at"],
+        )
+        # Drain all currently-due live scores before starting any scorecard.
+        due_ids = (due_live or due_scorecards)[:max(1, max_workers)]
     if not due_ids:
         return 0
 
@@ -226,8 +231,8 @@ def _queue_live_score_payload(match_id, score):
     if not live_done and not (live_pending and live_pending.get("digest") == live_digest):
         if not _enqueue_webhook(match_id, live_body, live_headers, live_digest, event_type="live_score"):
             return False
-    scorecard_fields = ("scorecard_available", "batting", "bowling", "innings", "innings_scores",
-                        "extras", "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details")
+    scorecard_fields = ("batting", "bowling", "innings", "innings_scores", "extras",
+                        "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details")
     if any(score.get(field) not in (None, "", [], {}) for field in scorecard_fields):
         _, card_body, card_headers, card_digest = _webhook_envelope(
             match_id, fixture, score, secret, event_type="scorecard")
