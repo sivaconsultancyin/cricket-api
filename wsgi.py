@@ -175,7 +175,17 @@ def _push_score_when_changed(match_id, *args, **kwargs):
 
 
 cricket_main.fetch_match_detail = _push_score_when_changed
-cricket_main.start_live_score_poller()
+
+# Keep provider polling out of the web process when a dedicated Render
+# Background Worker is configured. Default to enabled for backwards
+# compatibility until CRICKET_BACKGROUND_WORKER=0 is set on the web service.
+BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", "1").strip().lower() in {
+    "1", "true", "yes", "on"
+}
+if BACKGROUND_WORKER_ENABLED:
+    cricket_main.start_live_score_poller()
+else:
+    logger.info("Live-score background worker disabled in this web process")
 
 
 def _discover_live_matches_loop():
@@ -191,10 +201,13 @@ def _discover_live_matches_loop():
         time.sleep(15)
 
 
-# Discovery must run independently of incoming player/backend requests. The
-# score poller has no work until this loop publishes the current live Match IDs.
-from threading import Thread
-Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+# Discovery and score polling run only in the dedicated background process
+# once Render's Background Worker is configured. The default preserves the
+# existing single-service deployment until the web service is explicitly opted out.
+if BACKGROUND_WORKER_ENABLED:
+    from threading import Thread
+    Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+    logger.info("Dedicated live score + scorecard push worker loops enabled")
 
 if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
     logger.info("BigDaddy webhook mode enabled; signed score push is active")
