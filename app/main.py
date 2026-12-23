@@ -20,43 +20,161 @@ from .scraper import (
     clean_team_name
 )
 
-def enrich_missing_team_metadata(matches, limit=20):
-    """Resolve schedule cards with missing teams before upcoming validation."""
-    candidates = [
-        match for match in matches
-        if str(match.get("status") or "").strip().lower() == "upcoming"
-        and len(match.get("teams") or []) < 2
-    ][:max(0, int(limit))]
+def _team_name_is_unresolved(name):
+    """Treat provider placeholders as missing rather than valid team labels."""
+    normalized = re.sub(r"\s+", " ", str(name or "")).strip().casefold()
+    return not normalized or normalized in {
+        "unknown", "unknown team", "unknown teams", "tbc", "tbd",
+        "to be confirmed", "to be announced", "team 1", "team 2",
+        "home", "away", "n/a", "na", "null", "none",
+    }
+
+
+def _match_has_unresolved_teams(match):
+    teams = match.get("teams") or []
+    return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
+
+
+def _normalized_team_label(name):
+    """Normalize team labels for title/team consistency checks."""
+    value = clean_team_name(str(name or ""))
+    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+
+
+def _title_team_pair(title):
+    """Return two labels only when a title explicitly names both teams."""
+    value = str(title or "").strip()
+    parts = re.split(r"\s+(?:vs?\.?|versus)\s+", value, maxsplit=1, flags=re.I)
+    if len(parts) != 2:
+        return None
+    pair = [part.strip(" -|,:") for part in parts]
+    # Cricbuzz appends round/format labels after the second team, e.g.
+    # "South Africa vs England, 1st Test". They are not part of the team name.
+    pair[1] = pair[1].split(",", 1)[0].strip()
+    if any(not part or _team_name_is_unresolved(part) for part in pair):
+        return None
+    return pair
+
+
+def _title_conflicts_with_teams(match):
+    teams = (match.get("teams") or [])[:2]
+    if len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams):
+        return False
+    title_pair = _title_team_pair(match.get("title"))
+    if not title_pair:
+        return False
+    expected = {_normalized_team_label(team) for team in teams}
+    actual = {_normalized_team_label(team) for team in title_pair}
+    return len(expected) == 2 and len(actual) == 2 and expected != actual
+
+
+def _match_needs_team_title_verification(match):
+    return _match_has_unresolved_teams(match) or _title_conflicts_with_teams(match)
+
+
+def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
+    """Resolve unresolved teams and explicit team/title conflicts by exact Match ID.
+
+    Work is chunked to keep memory and upstream concurrency bounded. A caller
+    may pass an explicit limit for tests or a deliberately restricted lookup.
+    """
+    candidates = []
+    for match in matches:
+        if not _match_needs_team_title_verification(match):
+            continue
+        try:
+            match_id = int(match["id"])
+        except (KeyError, TypeError, ValueError):
+            logger.warning("Skipping team/title verification without a valid match ID: %s", match)
+            continue
+        candidates.append((match_id, match))
+    if limit is not None:
+        candidates = candidates[:max(0, int(limit))]
     if not candidates:
         return matches
 
-    def enrich(match):
-        match_id = int(match["id"])
+    def enrich(candidate):
+        match_id, _match = candidate
         try:
             _, detail, error = fetch_match_detail(match_id)
+            returned_id = (detail or {}).get("match_id")
+            if returned_id is not None and str(returned_id) != str(match_id):
+                logger.warning(
+                    "Team/title verification rejected mismatched provider ID requested=%s returned=%s",
+                    match_id, returned_id
+                )
+                return match_id, None, None
             teams = (detail or {}).get("teams") or []
-            if len(teams) >= 2 and all(str(team).strip() for team in teams[:2]):
-                return match_id, [clean_team_name(team) for team in teams[:2]]
+            if (
+                len(teams) >= 2
+                and all(not _team_name_is_unresolved(team) for team in teams[:2])
+            ):
+                return match_id, [clean_team_name(team) for team in teams[:2]], detail
             if error:
-                logger.debug("Missing-team enrichment failed for match %s: %s", match_id, error)
+                logger.debug("Team/title verification failed for match %s: %s", match_id, error)
         except Exception:
-            logger.exception("Missing-team enrichment raised for match %s", match_id)
-        return match_id, None
+            logger.exception("Team/title verification raised for match %s", match_id)
+        return match_id, None, None
 
     enriched = {}
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = [executor.submit(enrich, match) for match in candidates]
-        for future in as_completed(futures):
-            match_id, teams = future.result()
-            if teams:
-                enriched[match_id] = teams
+    # Process all candidates, not just the first 20. Each chunk is limited to
+    # three concurrent Cricbuzz lookups to protect the Render worker/provider.
+    chunk_size = max(1, int(batch_size))
+    for offset in range(0, len(candidates), chunk_size):
+        chunk = candidates[offset:offset + chunk_size]
+        with ThreadPoolExecutor(max_workers=min(3, len(chunk))) as executor:
+            futures = [executor.submit(enrich, candidate) for candidate in chunk]
+            for future in as_completed(futures):
+                match_id, teams, detail = future.result()
+                if teams:
+                    enriched[match_id] = (teams, detail)
 
-    for match in matches:
-        teams = enriched.get(int(match.get("id", 0)))
-        if teams and len(match.get("teams") or []) < 2:
+    for match_id, match in candidates:
+        resolved = enriched.get(match_id)
+        if not resolved:
+            continue
+        teams, detail = resolved
+        previous_teams = (match.get("teams") or [])[:2]
+        previous_pair = {_normalized_team_label(team) for team in previous_teams}
+        verified_pair = {_normalized_team_label(team) for team in teams}
+        teams_conflict = (
+            len(previous_teams) >= 2
+            and all(not _team_name_is_unresolved(team) for team in previous_teams)
+            and previous_pair != verified_pair
+        )
+        if _match_has_unresolved_teams(match) or teams_conflict:
             match["teams"] = teams
-            if not match.get("title"):
-                match["title"] = " vs ".join(teams)
+
+        detail = detail or {}
+        current_title = str(match.get("title") or "").strip()
+        title_is_unresolved = (
+            not current_title
+            or re.search(r"\b(?:unknown|tbc|tbd|to be confirmed)\b", current_title, re.I)
+        )
+        title_conflicts = _title_conflicts_with_teams({**match, "teams": teams})
+        if title_is_unresolved or title_conflicts or teams_conflict:
+            provider_title_pair = _title_team_pair(detail.get("title"))
+            provider_title_matches = (
+                provider_title_pair is not None
+                and {_normalized_team_label(team) for team in provider_title_pair}
+                    == verified_pair
+            )
+            match["title"] = (
+                detail.get("title") if provider_title_matches
+                else " vs ".join(teams)
+            )
+            if title_conflicts or teams_conflict:
+                logger.warning(
+                    "Corrected fixture team/title mismatch using verified Match ID %s",
+                    match_id
+                )
+        # Fill missing schedule metadata from the same verified match-centre
+        # response; never overwrite values already supplied by the schedule.
+        for field in ("match_format", "start_time", "match_date"):
+            if not match.get(field) and detail.get(field):
+                match[field] = detail[field]
+        if not match.get("match_date") and detail.get("start_time"):
+            match["match_date"] = _match_date_iso(detail["start_time"])
     return matches
 
 
@@ -74,7 +192,7 @@ def fetch_match_detail(match_id, include_start_time=False):
             not json_data.get("batting") or not json_data.get("bowling")
         )
         needs_start_time = include_start_time and not json_data.get("start_time")
-        needs_teams = len(json_data.get("teams") or []) < 2
+        needs_teams = _match_has_unresolved_teams(json_data)
         html_soup = None
         html_error = None
 
@@ -84,8 +202,31 @@ def fetch_match_detail(match_id, include_start_time=False):
             html_soup, html_error = fetch_page(
                 f"{Config.CRICBUZZ_URL}/live-cricket-scorecard/{match_id}"
             )
+            if html_soup is not None and not callable(getattr(html_soup, "find", None)):
+                logger.warning("Match %s HTML enrichment returned a non-HTML response", match_id)
+                html_soup, html_error = None, "invalid_html_response"
+            if html_soup is not None:
+                canonical = html_soup.find("link", rel="canonical")
+                og_url = html_soup.find("meta", property="og:url")
+                page_url = (
+                    (canonical.get("href") if canonical else None)
+                    or (og_url.get("content") if og_url else None)
+                    or ""
+                )
+                page_id_match = re.search(
+                    r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
+                    page_url,
+                    re.I,
+                )
+                if page_id_match and int(page_id_match.group(1)) != int(match_id):
+                    logger.warning(
+                        "Match HTML enrichment rejected mismatched provider ID requested=%s returned=%s",
+                        match_id, page_id_match.group(1)
+                    )
+                    html_soup, html_error = None, "match_id_mismatch"
         if html_soup is not None:
             html_data = extract_match_data(html_soup)
+            html_data["match_id"] = int(match_id)
             if not json_data.get("batting") and html_data.get("batting"):
                 json_data["batting"] = html_data["batting"]
             if not json_data.get("bowling") and html_data.get("bowling"):
@@ -134,7 +275,30 @@ def fetch_match_detail(match_id, include_start_time=False):
             if error in ("timeout", "connection_error"):
                 continue
             continue
+        if not callable(getattr(soup, "find", None)):
+            last_error = "invalid_html_response"
+            continue
+        canonical = soup.find("link", rel="canonical")
+        og_url = soup.find("meta", property="og:url")
+        page_url = (
+            (canonical.get("href") if canonical else None)
+            or (og_url.get("content") if og_url else None)
+            or ""
+        )
+        page_id_match = re.search(
+            r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
+            page_url,
+            re.I,
+        )
+        if page_id_match and int(page_id_match.group(1)) != int(match_id):
+            logger.warning(
+                "Match HTML fallback rejected mismatched provider ID requested=%s returned=%s",
+                match_id, page_id_match.group(1)
+            )
+            last_error = "match_id_mismatch"
+            continue
         data = extract_match_data(soup)
+        data["match_id"] = int(match_id)
         # Do not stop on a title-only page: later URL variants may contain the
         # scorecard. Keep the first safe title as a graceful unavailable fallback.
         if data.get("title") and title_fallback is None:
@@ -433,6 +597,7 @@ def create_app():
         # to protect the free Render worker from an unbounded N+1 scrape.
         from datetime import datetime, timezone, timedelta
         matches = extract_live_matches(soup)
+        matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
             try:
@@ -564,7 +729,7 @@ def create_app():
         rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
 
         # Enrich team-less schedule cards before the validation loop rejects them.
-        matches = enrich_missing_team_metadata(matches, limit=20)
+        matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
             if str(match.get('status', '')).strip().lower() != 'upcoming':
@@ -638,6 +803,13 @@ def create_app():
         def enrich(match):
             match_id = int(match['id'])
             detail_soup, detail, detail_error = fetch_match_detail(match_id, include_start_time=True)
+            returned_id = (detail or {}).get("match_id")
+            if returned_id is not None and str(returned_id) != str(match_id):
+                logger.warning(
+                    "Upcoming metadata lookup rejected mismatched match ID requested=%s returned=%s",
+                    match_id, returned_id
+                )
+                return match_id, None
             if detail_soup is None:
                 logger.warning("Upcoming metadata enrichment failed for match %s: %s", match_id, detail_error)
                 return match_id, None
