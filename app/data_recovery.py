@@ -1,13 +1,6 @@
-"""Cricbuzz-only field-level recovery for incomplete cricket match data.
-
-The recovery engine never switches providers. It checks alternate Cricbuzz
-match-centre representations and fills only missing fields, preserving valid
-primary-source values. It rejects HTML pages whose canonical Match ID differs.
-"""
+"""Cricbuzz-only field-level recovery for incomplete cricket match data."""
 import logging
 import re
-
-from bs4 import BeautifulSoup
 
 from . import scraper
 
@@ -23,9 +16,40 @@ MOBILE_FALLBACK_PATHS = (
     "https://m.cricbuzz.com/live-cricket-scores/{match_id}",
 )
 
+PLAYER_BATTING_FIELDS = ("runs", "balls", "fours", "sixes", "sr")
+PLAYER_BOWLING_FIELDS = ("overs", "maidens", "runs", "wickets", "econ")
+
 
 def _missing(value):
     return value is None or value == "" or value == [] or value == {}
+
+
+def _identity(row, keys):
+    return next((str(row.get(key)).strip().casefold()
+                 for key in keys if row.get(key) not in (None, "")), None)
+
+
+def _row_keys(field):
+    return {
+        "batting": ("name", "player_id"),
+        "bowling": ("name", "player_id"),
+        "batsmen": ("name", "player_id"),
+        "bowlers": ("name", "player_id"),
+        "innings": ("innings_number", "innings_id"),
+        "ball_by_ball": ("event_id", "ball_id", "delivery_id", "id"),
+        "probability_timeline": ("event_id", "over", "ball"),
+        "fall_of_wickets": ("wicket", "wicket_number"),
+    }.get(field, ("id", "name"))
+
+
+def _merge_value(primary, fallback, field=None):
+    if _missing(primary):
+        return fallback if not _missing(fallback) else primary
+    if isinstance(primary, dict) and isinstance(fallback, dict):
+        return _merge_dict(primary, fallback)
+    if isinstance(primary, list) and isinstance(fallback, list):
+        return _merge_rows(primary, fallback, _row_keys(field))
+    return primary
 
 
 def _merge_dict(primary, fallback):
@@ -34,8 +58,8 @@ def _merge_dict(primary, fallback):
         if key not in merged or _missing(merged.get(key)):
             if not _missing(value):
                 merged[key] = value
-        elif isinstance(merged.get(key), dict) and isinstance(value, dict):
-            merged[key] = _merge_dict(merged[key], value)
+        else:
+            merged[key] = _merge_value(merged[key], value, key)
     return merged
 
 
@@ -43,16 +67,14 @@ def _merge_rows(primary, fallback, identity_keys):
     rows = [dict(row) for row in (primary or []) if isinstance(row, dict)]
     positions = {}
     for index, row in enumerate(rows):
-        identity = next((str(row.get(key)).strip().casefold()
-                         for key in identity_keys if row.get(key) not in (None, "")), None)
+        identity = _identity(row, identity_keys)
         if identity is not None:
             positions[identity] = index
 
     for row in fallback or []:
         if not isinstance(row, dict):
             continue
-        identity = next((str(row.get(key)).strip().casefold()
-                         for key in identity_keys if row.get(key) not in (None, "")), None)
+        identity = _identity(row, identity_keys)
         if identity is not None and identity in positions:
             index = positions[identity]
             rows[index] = _merge_dict(rows[index], row)
@@ -65,29 +87,18 @@ def _merge_rows(primary, fallback, identity_keys):
 
 def _merge_match(primary, fallback):
     result = dict(primary or {})
-    fallback = fallback or {}
-    for key, value in fallback.items():
+    for key, value in (fallback or {}).items():
         if key in ("match_id", "data_recovery") or _missing(value):
             continue
-        current = result.get(key)
-        if _missing(current):
+        if key not in result or _missing(result.get(key)):
             result[key] = value
-        elif isinstance(current, dict) and isinstance(value, dict):
-            result[key] = _merge_dict(current, value)
-        elif isinstance(current, list) and isinstance(value, list):
-            identities = {
-                "batting": ("name", "player_id"),
-                "bowling": ("name", "player_id"),
-                "innings": ("innings_number", "innings_id"),
-                "ball_by_ball": ("event_id", "ball_id", "delivery_id", "id"),
-                "probability_timeline": ("event_id", "over", "ball"),
-                "fall_of_wickets": ("wicket", "wicket_number"),
-            }.get(key, ("id", "name"))
-            result[key] = _merge_rows(current, value, identities)
+        else:
+            result[key] = _merge_value(result[key], value, key)
     return result
 
 
 def _page_matches_requested_id(soup, match_id):
+    """Require an explicit canonical/OG Cricbuzz Match ID; fail closed."""
     canonical = soup.find("link", rel="canonical")
     og_url = soup.find("meta", property="og:url")
     page_url = ((canonical.get("href") if canonical else None)
@@ -96,13 +107,60 @@ def _page_matches_requested_id(soup, match_id):
         r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
         page_url, re.I,
     )
-    if found and str(found.group(1)) != str(match_id):
+    if not found or str(found.group(1)) != str(match_id):
         logger.warning(
-            "Recovery rejected Cricbuzz page with mismatched Match ID requested=%s returned=%s",
-            match_id, found.group(1),
+            "Recovery rejected Cricbuzz page without matching canonical Match ID requested=%s url=%s",
+            match_id, page_url or "missing",
         )
         return False
     return True
+
+
+def _payload_matches_requested_id(payload, match_id):
+    """Find and validate an explicit Match ID in Cricbuzz JSON structures."""
+    found_ids = set()
+
+    def walk(value):
+        if isinstance(value, dict):
+            for key in ("matchId", "match_id", "matchID"):
+                candidate = value.get(key)
+                if candidate not in (None, ""):
+                    found_ids.add(str(candidate))
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(payload)
+    return found_ids == {str(match_id)}
+
+
+def _player_rows_incomplete(rows, required):
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and any(_missing(row.get(key)) for key in required)
+        for row in rows
+    )
+
+
+def _innings_incomplete(innings):
+    if not isinstance(innings, list):
+        return False
+    for item in innings:
+        if not isinstance(item, dict):
+            continue
+        if any(_missing(item.get(key)) for key in ("runs", "wickets", "overs")):
+            return True
+        if _player_rows_incomplete(item.get("batting"), PLAYER_BATTING_FIELDS):
+            return True
+        if _player_rows_incomplete(item.get("bowling"), PLAYER_BOWLING_FIELDS):
+            return True
+        extras = item.get("extras_detail")
+        if isinstance(extras, dict) and any(
+            _missing(extras.get(key)) for key in ("byes", "leg_byes", "wides", "no_balls", "penalty", "total")
+        ):
+            return True
+    return False
 
 
 def _missing_fields(data):
@@ -112,8 +170,7 @@ def _missing_fields(data):
         "run_rate", "innings", "batting", "bowling", "ball_by_ball",
         "probability_timeline", "extras", "fall_of_wickets",
     ):
-        value = data.get(field)
-        if _missing(value):
+        if _missing(data.get(field)):
             fields.append(field)
 
     if data.get("status") == "Unknown" and "status" not in fields:
@@ -123,28 +180,30 @@ def _missing_fields(data):
         fields.append("teams")
 
     score = data.get("current_score")
-    if isinstance(score, dict) and any(_missing(score.get(key)) for key in ("runs", "wickets", "overs")):
-        if "current_score" not in fields:
-            fields.append("current_score")
+    if isinstance(score, dict) and any(
+        _missing(score.get(key)) for key in ("runs", "wickets", "overs")
+    ) and "current_score" not in fields:
+        fields.append("current_score")
 
     batting = data.get("batting")
-    if isinstance(batting, list) and any(
-        any(_missing(row.get(key)) for key in ("runs", "balls", "fours", "sixes", "sr"))
-        for row in batting if isinstance(row, dict)
-    ) and "batting" not in fields:
+    if _player_rows_incomplete(batting, PLAYER_BATTING_FIELDS) and "batting" not in fields:
         fields.append("batting")
-
     bowling = data.get("bowling")
-    if isinstance(bowling, list) and any(
-        any(_missing(row.get(key)) for key in ("overs", "maidens", "runs", "wickets", "econ"))
-        for row in bowling if isinstance(row, dict)
-    ) and "bowling" not in fields:
+    if _player_rows_incomplete(bowling, PLAYER_BOWLING_FIELDS) and "bowling" not in fields:
         fields.append("bowling")
+    if _innings_incomplete(data.get("innings")) and "innings" not in fields:
+        fields.append("innings")
+
+    extras = data.get("extras")
+    if isinstance(extras, dict) and any(
+        _missing(value) for value in extras.values()
+    ) and "extras" not in fields:
+        fields.append("extras")
     return fields
 
 
 def recover_match_data(match_id, primary_data):
-    """Recover null/empty fields from Cricbuzz JSON/HTML variants only."""
+    """Recover missing fields from verified Cricbuzz JSON/HTML variants only."""
     try:
         normalized_id = int(match_id)
     except (TypeError, ValueError):
@@ -165,34 +224,35 @@ def recover_match_data(match_id, primary_data):
     recovered = []
     logger.info("Cricbuzz recovery started match_id=%s missing=%s", normalized_id, ",".join(missing))
 
-    if "ball_by_ball" in missing or "probability_timeline" in missing:
+    if "ball_by_ball" in missing or "probability_timeline" in missing or "innings" in missing:
         source = "cricbuzz_match_commentary_json"
         attempted.append(source)
         payload, error = scraper.fetch_json(
             f"{scraper.Config.CRICBUZZ_URL}/api/mcenter/comm/{normalized_id}"
         )
-        if isinstance(payload, dict):
+        if isinstance(payload, dict) and _payload_matches_requested_id(payload, normalized_id):
             parsed = scraper.parse_cricbuzz_json(normalized_id, payload, None) or {}
             before = set(_missing_fields(data))
             data = _merge_match(data, parsed)
             recovered.extend(field for field in before
-                             if not _missing(data.get(field)) and field not in recovered)
+                             if field not in _missing_fields(data) and field not in recovered)
+        elif payload:
+            logger.warning("Cricbuzz commentary rejected: Match ID missing/mismatched requested=%s",
+                           normalized_id)
         elif error:
             logger.warning("Cricbuzz recovery commentary unavailable match_id=%s error=%s",
                            normalized_id, error)
 
     paths = list(HTML_FALLBACK_PATHS) + [
-        url.replace("{match_id}", str(normalized_id))
-        for url in MOBILE_FALLBACK_PATHS
+        url.replace("{match_id}", str(normalized_id)) for url in MOBILE_FALLBACK_PATHS
     ]
     for path in paths:
         missing = _missing_fields(data)
         if not missing:
             break
-        if path.startswith("https://"):
-            url = path
-        else:
-            url = f"{scraper.Config.CRICBUZZ_URL}{path.format(match_id=normalized_id)}"
+        url = path if path.startswith("https://") else (
+            f"{scraper.Config.CRICBUZZ_URL}{path.format(match_id=normalized_id)}"
+        )
         source = "cricbuzz_html:" + url.split("cricbuzz.com", 1)[-1]
         attempted.append(source)
         soup, error = scraper.fetch_page(url)
@@ -207,7 +267,7 @@ def recover_match_data(match_id, primary_data):
         before = set(missing)
         data = _merge_match(data, fallback)
         recovered.extend(field for field in before
-                         if not _missing(data.get(field)) and field not in recovered)
+                         if field not in _missing_fields(data) and field not in recovered)
 
     data["match_id"] = normalized_id
     unresolved = _missing_fields(data)
