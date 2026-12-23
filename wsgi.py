@@ -5,7 +5,8 @@ import json
 import logging
 import os
 import time
-from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock, Thread
 
 import requests
 
@@ -130,6 +131,48 @@ def _deliver_pending_webhook(match_id, webhook_url, now=None):
     return True
 
 
+def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
+    """Deliver due score updates independently from Cricbuzz polling.
+
+    Provider fetch/scorecard parsing must never wait for a slow backend webhook.
+    Bound concurrent deliveries so retries cannot exhaust the worker.
+    """
+    now = time.time() if now is None else now
+    with _webhook_queue_lock:
+        due_ids = [
+            match_id for match_id, item in _pending_webhooks.items()
+            if item["next_attempt_at"] <= now
+        ]
+    if not due_ids:
+        return 0
+
+    delivered = 0
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(due_ids)))) as executor:
+        futures = [
+            executor.submit(_deliver_pending_webhook, match_id, webhook_url, now)
+            for match_id in due_ids
+        ]
+        for future in futures:
+            try:
+                if future.result():
+                    delivered += 1
+            except Exception:
+                logger.exception("Unexpected score webhook delivery worker error")
+    return delivered
+
+
+def _webhook_delivery_loop():
+    """Drain signed live score + full scorecard updates without blocking polling."""
+    webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL missing")
+        return
+    logger.info("Priority score webhook delivery loop started max_concurrent=3")
+    while True:
+        _deliver_due_webhooks_once(webhook_url, max_workers=3)
+        time.sleep(0.25)
+
+
 def _push_score_when_changed(match_id, *args, **kwargs):
     result = _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs)
     soup, score, error = result
@@ -166,11 +209,11 @@ def _push_score_when_changed(match_id, *args, **kwargs):
         return result
 
     if pending and pending.get("digest") == digest:
-        _deliver_pending_webhook(key, webhook_url)
+        # The independent delivery loop owns retries; never block provider
+        # polling while waiting for the backend to accept an unchanged payload.
         return result
 
     _enqueue_webhook(key, envelope, headers, digest)
-    _deliver_pending_webhook(key, webhook_url)
     return result
 
 
@@ -213,6 +256,7 @@ def _discover_live_matches_loop():
 if BACKGROUND_WORKER_ENABLED:
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+    Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
     logger.info("Dedicated live score + scorecard push worker loops enabled")
 
 if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
