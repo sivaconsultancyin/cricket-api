@@ -48,9 +48,14 @@ def _push_score_when_changed(match_id, *args, **kwargs):
     if not webhook_url or not webhook_secret:
         return result
 
-    fixture = _latest_fixtures.get(str(match_id))
-    if not fixture:
-        return result
+    fixture = _latest_fixtures.get(str(match_id)) or {
+        "id": str(match_id),
+        "title": score.get("title"),
+        "teams": score.get("teams") or [],
+        "status": score.get("status"),
+        "match_format": score.get("match_format"),
+        "start_time": score.get("start_time"),
+    }
 
     payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
