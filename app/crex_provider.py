@@ -19,9 +19,9 @@ logger = logging.getLogger(__name__)
 
 CREX_SCHEDULE_URL = "https://crex.com/schedule"
 CREX_BASE_URL = "https://crex.com"
-REQUEST_TIMEOUT = 6
-MAX_MATCH_PAGES = 40
-MAX_WORKERS = 4
+REQUEST_TIMEOUT = 4
+MAX_MATCH_PAGES = 32
+MAX_WORKERS = 8
 USER_AGENT = "CricketFixtureReader/1.0"
 
 
@@ -126,14 +126,14 @@ def parse_crex_schedule(html, now=None):
         heading = anchor.find_previous(["h2", "h3", "time"])
         heading_text = heading.get_text(" ", strip=True) if heading else ""
         date_value = _parse_date_heading(heading_text, now.year)
+        if date_value and date_value.month < now.month and now.month == 12:
+            date_value = date_value.replace(year=now.year + 1)
         time_value = _time_from_text(anchor_text)
         start_time = None
         if date_value and time_value:
             try:
                 parsed_time = datetime.strptime(time_value, "%I:%M%p").time()
                 start_time = datetime.combine(date_value.date(), parsed_time, tzinfo=ZoneInfo("Asia/Kolkata"))
-                if start_time.month < now.month and now.month == 12:
-                    start_time = start_time.replace(year=now.year + 1)
             except ValueError:
                 start_time = None
 
@@ -173,7 +173,7 @@ def _enrich_match(row, session=None):
         "teams": teams,
         "title": title,
         "match_format": row.get("match_format") or _format_from_text(context),
-        "series": _extract_series(row.get("card_text") or ""),
+        "series": _extract_series(row.get("card_text") or "", teams[1]),
     }
 
 
