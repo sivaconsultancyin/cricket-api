@@ -60,7 +60,21 @@ def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     encoded_payload = base64.b64encode(body).decode("ascii")
     envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
-    digest = hashlib.sha256(body).hexdigest()
+    if event_type == "scorecard":
+        # A new ball changes the live score, not necessarily the scorecard.
+        # Deduplicate scorecard delivery against its own detailed fields so
+        # the lower-priority event is sent only when those details change.
+        scorecard_state = {
+            field: score.get(field) for field in (
+                "batting", "bowling", "innings", "innings_scores", "extras",
+                "extras_detail", "fall_of_wickets", "scorecard",
+                "scorecard_details", "scorecard_available", "scorecard_status",
+            )
+        }
+        digest_source = json.dumps(scorecard_state, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    else:
+        digest_source = body
+    digest = hashlib.sha256(digest_source).hexdigest()
     timestamp = str(int(time.time()))
     signed = (timestamp + "." + encoded_payload).encode("ascii")
     signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
