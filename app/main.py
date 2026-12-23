@@ -369,14 +369,22 @@ def get_polled_match_detail(match_id):
 
 
 def _live_score_poll_loop():
+    last_heartbeat = 0.0
     while True:
         with _live_match_ids_lock:
             match_ids = list(_live_match_ids)
+        now = time.monotonic()
         if not match_ids:
+            if now - last_heartbeat >= 60.0:
+                logger.info(
+                    "Live-score poller heartbeat state=waiting_for_discovery live_match_count=0"
+                )
+                last_heartbeat = now
             time.sleep(3)
             continue
 
         started = time.monotonic()
+        refreshed_count = 0
 
         def refresh_match(match_id):
             try:
@@ -388,23 +396,32 @@ def _live_score_poll_loop():
                         "Provider score refreshed match_id=%s score=%s",
                         match_id, data.get("current_score")
                     )
-                else:
-                    logger.warning(
-                        "Provider score refresh failed match_id=%s: %s",
-                        match_id, error
-                    )
+                    return True
+                logger.warning(
+                    "Provider score refresh failed match_id=%s: %s",
+                    match_id, error
+                )
             except Exception:
                 logger.exception("Provider score refresh crashed for match_id=%s", match_id)
+            return False
 
         # Refresh all currently live matches, with bounded provider concurrency.
         with ThreadPoolExecutor(max_workers=min(3, len(match_ids))) as executor:
             futures = [executor.submit(refresh_match, match_id) for match_id in match_ids]
             for future in as_completed(futures):
-                future.result()
+                if future.result():
+                    refreshed_count += 1
+
+        elapsed = time.monotonic() - started
+        if time.monotonic() - last_heartbeat >= 60.0:
+            logger.info(
+                "Live-score poller heartbeat state=running live_match_count=%s refreshed_count=%s cycle_seconds=%.2f",
+                len(match_ids), refreshed_count, elapsed
+            )
+            last_heartbeat = time.monotonic()
 
         # Start the next provider refresh cycle no sooner than three seconds
         # after this cycle began; slow provider responses naturally extend it.
-        elapsed = time.monotonic() - started
         time.sleep(max(0.0, 3.0 - elapsed))
 
 
