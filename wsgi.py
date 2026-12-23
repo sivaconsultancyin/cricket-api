@@ -55,8 +55,8 @@ def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
     return soup, recovered or score, error
 
 
-def _webhook_envelope(match_id, fixture, score, webhook_secret):
-    payload = {"match_id": str(match_id), "fixture": fixture, "score": score}
+def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live_score"):
+    payload = {"match_id": str(match_id), "event_type": event_type, "fixture": fixture, "score": score}
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     encoded_payload = base64.b64encode(body).decode("ascii")
     envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
@@ -72,9 +72,9 @@ def _webhook_envelope(match_id, fixture, score, webhook_secret):
     return body, envelope, headers, digest
 
 
-def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
+def _enqueue_webhook(match_id, envelope, headers, digest, event_type="live_score", now=None):
     now = time.time() if now is None else now
-    key = str(match_id)
+    key = str(match_id) + ":" + event_type
     with _webhook_queue_lock:
         if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
             # Evict scorecard retries before live-score retries. If the queue
@@ -88,6 +88,9 @@ def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
         current = _pending_webhooks.get(key)
         attempts = current["attempts"] if current else 0
         _pending_webhooks[key] = {
+            "match_id": str(match_id),
+            "event_type": event_type,
+            "priority": 0 if event_type == "live_score" else 1,
             "envelope": envelope,
             "headers": headers,
             "digest": digest,
@@ -97,9 +100,9 @@ def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
         }
 
 
-def _deliver_pending_webhook(match_id, webhook_url, now=None):
+def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now=None):
     now = time.time() if now is None else now
-    key = str(match_id)
+    key = str(match_id) + ":" + event_type
     with _webhook_queue_lock:
         item = _pending_webhooks.get(key)
         if not item or item["next_attempt_at"] > now:
@@ -131,7 +134,7 @@ def _deliver_pending_webhook(match_id, webhook_url, now=None):
         if current and current["digest"] == snapshot["digest"]:
             _pending_webhooks.pop(key, None)
             _last_pushed_hashes[key] = snapshot["digest"]
-    logger.info("BigDaddy score webhook delivered match_id=%s", key)
+    logger.info("BigDaddy %s webhook delivered match_id=%s", event_type, match_id)
     return True
 
 
@@ -161,21 +164,31 @@ def _push_score_when_changed(match_id, *args, **kwargs):
         "match_format": score.get("match_format"),
         "start_time": score.get("start_time"),
     }
-    _, envelope, headers, digest = _webhook_envelope(
-        match_id, fixture, score, webhook_secret
-    )
-    with _webhook_queue_lock:
-        pending = _pending_webhooks.get(key)
-        already_delivered = _last_pushed_hashes.get(key) == digest
-    if already_delivered:
-        return result
-
-    if pending and pending.get("digest") == digest:
-        _deliver_pending_webhook(key, webhook_url)
-        return result
-
-    _enqueue_webhook(key, envelope, headers, digest)
-    _deliver_pending_webhook(key, webhook_url)
+    # Deliver a compact live-score event before the detailed scorecard event.
+    # BigDaddy merges scorecard details from its previous snapshot, so the
+    # first event can omit the heavier batting/bowling/innings tables.
+    live_score = dict(score)
+    for field in ("batting", "bowling", "innings", "innings_scores", "extras",
+                  "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details"):
+        live_score.pop(field, None)
+    for event_type, event_score in (("live_score", live_score), ("scorecard", score)):
+        _, envelope, headers, digest = _webhook_envelope(
+            match_id, fixture, event_score, webhook_secret, event_type=event_type
+        )
+        queue_key = key + ":" + event_type
+        with _webhook_queue_lock:
+            pending = _pending_webhooks.get(queue_key)
+            already_delivered = _last_pushed_hashes.get(queue_key) == digest
+        if already_delivered:
+            continue
+        if pending and pending.get("digest") == digest:
+            delivered = _deliver_pending_webhook(key, webhook_url, event_type=event_type)
+        else:
+            _enqueue_webhook(key, envelope, headers, digest, event_type=event_type)
+            delivered = _deliver_pending_webhook(key, webhook_url, event_type=event_type)
+        # Do not send scorecard until the latest live score has been accepted.
+        if event_type == "live_score" and not delivered:
+            return result
     return result
 
 
