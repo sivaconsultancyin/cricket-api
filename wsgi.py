@@ -77,8 +77,13 @@ def _enqueue_webhook(match_id, envelope, headers, digest, now=None):
     key = str(match_id)
     with _webhook_queue_lock:
         if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
-            oldest = min(_pending_webhooks, key=lambda item: _pending_webhooks[item]["created_at"])
-            logger.error("Webhook retry queue full; evicting oldest pending match_id=%s", oldest)
+            # Evict scorecard retries before live-score retries. If the queue
+            # contains only live scores, evict the oldest live item as a last resort.
+            scorecard_keys = [item for item, value in _pending_webhooks.items()
+                              if value.get("priority", 0) > 0]
+            candidates = scorecard_keys or list(_pending_webhooks)
+            oldest = min(candidates, key=lambda item: _pending_webhooks[item]["created_at"])
+            logger.error("Webhook retry queue full; evicting pending event=%s", oldest)
             _pending_webhooks.pop(oldest, None)
         current = _pending_webhooks.get(key)
         attempts = current["attempts"] if current else 0
