@@ -67,13 +67,18 @@ def _extract_match_links(soup):
             continue
         title = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True)).strip()
         if not title:
-            title = (anchor.get("title") or "").strip()
+            title = (anchor.get("title") or anchor.get("aria-label") or "").strip()
+        context = re.sub(r"\s+", " ", anchor.parent.get_text(" ", strip=True)).strip()
+        context_lower = context.lower()
+        status = next((label for label in ("live", "upcoming", "finished")
+                       if label in context_lower), "unknown")
         record = matches.setdefault(match_id, {
             "match_id": match_id,
             "title": title or None,
             "teams": _team_names(title),
             "match_url": url,
-            "status": "unknown",
+            "status": status,
+            "fixture_context": context[:1200],
             "source": "cricketguru_website",
         })
         if title and (not record["title"] or len(title) > len(record["title"])):
@@ -183,11 +188,6 @@ def discover_series_fixtures(series_id):
         matches = _extract_match_links(soup)
         for match in matches:
             match["series_id"] = series_id
-            anchor = soup.find("a", href=match["match_url"])
-            context = anchor.parent if anchor else soup
-            match["fixture_context"] = re.sub(
-                r"\s+", " ", context.get_text(" ", strip=True)
-            )[:1200]
         text_content = soup.get_text(" ", strip=True)
         return {
             "success": True,
