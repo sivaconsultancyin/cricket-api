@@ -26,17 +26,17 @@ javascript_discovery_blueprint = Blueprint(
 
 _MAX_SCRIPTS = 8
 _MAX_SCRIPT_CHARS = 3_000_000
-_ABSOLUTE_URL = re.compile(r"""(?:https?:)?//[A-Za-z0-9.-]+(?::\\d+)?/[^\\s"'\\x60<>\\\\]*""", re.I)
+_ABSOLUTE_URL = re.compile(r"""(?:https?:)?//[A-Za-z0-9.-]+(?::\d+)?/[^\s"'\x60<>\\]*""", re.I)
 _API_PATH = re.compile(
-    r"""['"\\x60]((?:/api/|/v[0-9]+/|/graphql\\b|/live[-_/]?matches\\b|/matches/)[^'"\\x60\\s<>\\\\]*)""",
+    r"""['"\x60]((?:/api/|/v[0-9]+/|/graphql\b|/live[-_/]?matches\b|/matches/)[^'"\x60\s<>\\]*)""",
     re.I,
 )
 _BASE_URL = re.compile(
-    r"""(?:baseURL|apiBaseUrl|apiUrl|API_URL)\\s*[:=]\\s*['"\\x60]([^'"\\x60]+)['"\\x60]""",
+    r"""(?:baseURL|apiBaseUrl|apiUrl|API_URL)\s*[:=]\s*['"\x60]([^'"\x60]+)['"\x60]""",
     re.I,
 )
 _ROUTE_HINT = re.compile(
-    r"""['"\\x60]((?:/api)?/(?:live|matches?|scores?|scorecard|fixtures?|series|cricket|innings|commentary)(?:/[A-Za-z0-9_.$:{}-]+){0,5}/?)['"\\x60]""",
+    r"""['"\x60]((?:/api)?/(?:live|matches?|scores?|scorecard|fixtures?|series|cricket|innings|commentary)(?:/[A-Za-z0-9_.$:{}-]+){0,5}/?)['"\x60]""",
     re.I,
 )
 _MEDIA_HOSTS = {"vimeo.com", "www.vimeo.com", "vzaar.com", "www.vzaar.com"}
@@ -44,7 +44,7 @@ _STATIC_HOST_PREFIXES = ("cdn.", "static.", "assets.")
 
 
 def _clean_candidate(value):
-    value = value.replace("\\\\/", "/").strip()
+    value = value.replace("\\/", "/").strip()
     if not value or len(value) > 500:
         return None
     if value.startswith("//"):
