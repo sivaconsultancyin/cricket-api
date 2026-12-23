@@ -12,7 +12,6 @@ from bs4 import BeautifulSoup
 from flask import Blueprint, jsonify
 
 from app.cricketguru_provider import (
-    BASE_URL,
     LIVE_SCORES_URL,
     REQUEST_TIMEOUT,
     _HEADERS,
