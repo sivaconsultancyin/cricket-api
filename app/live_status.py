@@ -4,12 +4,12 @@ import re
 
 
 _COMPLETED_STATUS = re.compile(
-    r"\\b(complete|completed|result|won|drawn|abandoned|no\\s+result|match\\s+over)\\b",
+    r"\b(complete|completed|result|won|drawn|abandoned|no\s+result|match\s+over)\b",
     re.IGNORECASE,
 )
 _LIVE_STATUS = re.compile(
-    r"\\b(live|in\\s+progress|innings\\s+break|day\\s*[1-5]|stumps|"
-    r"lunch|tea|drinks|rain\\s+break)\\b",
+    r"\b(live|in\s+progress|innings\s+break|day\s*[1-5]|stumps|"
+    r"lunch|tea|drinks|rain\s+break)\b",
     re.IGNORECASE,
 )
 
@@ -17,7 +17,7 @@ _LIVE_STATUS = re.compile(
 def _status_text(value):
     if isinstance(value, dict):
         value = value.get("status")
-    return re.sub(r"\\s+", " ", str(value or "")).strip()
+    return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
 def is_confirmed_live_match(score, fixture=None):
