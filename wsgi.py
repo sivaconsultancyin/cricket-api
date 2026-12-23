@@ -11,11 +11,13 @@ import requests
 from app import main as cricket_main
 from app.espn_provider import espn_blueprint
 from app.cricketguru_provider import cricketguru_blueprint
+from app.cricketguru_details import cricketguru_details_blueprint
 
 logger = logging.getLogger(__name__)
 app = cricket_main.create_app()
 app.register_blueprint(espn_blueprint)
 app.register_blueprint(cricketguru_blueprint)
+app.register_blueprint(cricketguru_details_blueprint)
 
 # Keep the most recently published fixture metadata so score pushes contain
 # the teams/format needed by BigDaddy without a second provider GET.
