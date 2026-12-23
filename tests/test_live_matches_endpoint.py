@@ -9,6 +9,10 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         clear_schedule_cache()
         self.app = create_app()
         self.client = self.app.test_client()
+        from app import main
+        with main._live_match_ids_lock:
+            self.previous_live_ids = list(main._live_match_ids)
+            main._live_match_ids[:] = [12345]
 
     @patch("app.main.fetch_match_detail")
     @patch("app.main.extract_live_matches")
@@ -54,6 +58,11 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         # First request fails on the homepage; retry fetches homepage and schedule.
         self.assertEqual(fetch_page.call_count, 4)
 
+
+    def tearDown(self):
+        from app import main
+        with main._live_match_ids_lock:
+            main._live_match_ids[:] = self.previous_live_ids
 
     @patch("app.main.fetch_match_detail")
     def test_match_live_reuses_provider_score_with_short_cache(self, fetch_match_detail):
