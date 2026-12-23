@@ -36,7 +36,7 @@ _BASE_URL = re.compile(
     re.I,
 )
 _ROUTE_HINT = re.compile(
-    r"""['"\x60]((?:/api)?/(?:live|matches?|scores?|scorecard|fixtures?|series|cricket|innings|commentary)(?:/[A-Za-z0-9_.$:{}-]+){0,5}/?)['"\x60]""",
+    r"""['"\x60]((?:/api)?/(?:live[-_/]?matches?|matches?|scores?|scorecard|fixtures?|series|cricket|innings|commentary)(?:/[A-Za-z0-9_.$:{}-]+){0,5}/?)(?:\?[^'"\x60]*)?['"\x60]""",
     re.I,
 )
 _MEDIA_HOSTS = {"vimeo.com", "www.vimeo.com", "vzaar.com", "www.vzaar.com"}
