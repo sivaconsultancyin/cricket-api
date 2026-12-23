@@ -109,7 +109,7 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     def enrich(candidate):
         match_id, _match = candidate
         try:
-            _, detail, error = fetch_match_detail(match_id)
+            _, detail, error = fetch_match_metadata(match_id)
             returned_id = (detail or {}).get("match_id")
             if returned_id is not None and str(returned_id) != str(match_id):
                 logger.warning(
@@ -325,6 +325,47 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
     if title_fallback:
         return title_fallback[0], title_fallback[1], None
     return None, None, last_error
+
+
+def fetch_match_metadata(match_id):
+    """Fetch fixture metadata without touching Cricbuzz scorecard endpoints."""
+    soup, error = fetch_page(
+        f"{Config.CRICBUZZ_URL}/cricket-match-facts/{match_id}"
+    )
+    if soup is None:
+        return None, None, error or "match_metadata_unavailable"
+    if not callable(getattr(soup, "find", None)):
+        return None, None, "invalid_match_metadata_response"
+
+    canonical = soup.find("link", rel="canonical")
+    og_url = soup.find("meta", property="og:url")
+    page_url = (
+        (canonical.get("href") if canonical else None)
+        or (og_url.get("content") if og_url else None)
+        or ""
+    )
+    page_id_match = re.search(
+        r"/(?:live-cricket-scorecard|live-cricket-scores|cricket-match-facts)/(\d+)(?:/|$)",
+        page_url,
+        re.I,
+    )
+    if page_id_match and int(page_id_match.group(1)) != int(match_id):
+        logger.warning(
+            "Match metadata rejected mismatched provider ID requested=%s returned=%s",
+            match_id, page_id_match.group(1)
+        )
+        return None, None, "match_id_mismatch"
+
+    extracted = extract_match_data(soup)
+    metadata = {
+        "match_id": int(match_id),
+        "title": extracted.get("title"),
+        "teams": (extracted.get("teams") or [])[:2],
+        "status": extracted.get("status"),
+        "start_time": extracted.get("start_time")
+            or extract_start_time_from_match_page(soup),
+    }
+    return soup, metadata, None
 
 
 # Setup logging
@@ -758,14 +799,51 @@ def create_app():
         start_index = (page - 1) * per_page
         page_matches = scheduled[start_index:start_index + per_page]
 
-        # Upcoming fixtures use schedule metadata only. Never request a scorecard
-        # to fill preview teams or start times; scorecards are live-only.
+        # Resolve missing fixture metadata through the match-facts page only.
+        # This endpoint is separate from the live scorecard API.
+        def enrich(match):
+            match_id = int(match["id"])
+            detail_soup, detail, detail_error = fetch_match_metadata(match_id)
+            returned_id = (detail or {}).get("match_id")
+            if returned_id is not None and str(returned_id) != str(match_id):
+                logger.warning(
+                    "Upcoming metadata lookup rejected mismatched match ID requested=%s returned=%s",
+                    match_id, returned_id
+                )
+                return match_id, None
+            if detail_soup is None:
+                logger.warning(
+                    "Upcoming metadata enrichment failed for match %s: %s",
+                    match_id, detail_error
+                )
+                return match_id, None
+            return match_id, detail
+
+        incomplete = [
+            match for match in page_matches
+            if len(match.get("teams") or []) < 2 or not match.get("start_time")
+        ][:6]
         details_by_id = {}
+        if incomplete:
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                futures = [executor.submit(enrich, match) for match in incomplete]
+                for future in as_completed(futures):
+                    try:
+                        match_id, detail = future.result()
+                        if detail:
+                            details_by_id[match_id] = detail
+                    except Exception:
+                        logger.exception("Unexpected upcoming match metadata enrichment error")
+
         result = []
         for match in page_matches:
-            title = match.get('title') or ''
-            teams = [clean_team_name(name) for name in (match.get('teams') or [])[:2]]
-            start_time = match.get('start_time')
+            detail = details_by_id.get(int(match["id"]))
+            title = (detail or {}).get("title") or match.get("title") or ""
+            teams = match.get("teams") or []
+            if len(teams) < 2 and detail and len(detail.get("teams") or []) >= 2:
+                teams = detail["teams"][:2]
+            teams = [clean_team_name(name) for name in teams[:2]]
+            start_time = match.get("start_time") or ((detail or {}).get("start_time"))
             try:
                 result.append({
                     'id': int(match['id']),
