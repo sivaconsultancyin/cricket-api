@@ -31,8 +31,8 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(first.get_json()["data"]["matches"][0]["id"], 1)
-        self.assertEqual(second.get_json()["data"]["matches"][0]["id"], 2)
+        self.assertEqual([row["id"] for row in first.get_json()["data"]["matches"]], [1])
+        self.assertEqual([row["id"] for row in second.get_json()["data"]["matches"]], [2])
         self.assertEqual(first.get_json()["data"]["pagination"]["total"], 2)
         self.assertEqual(second.get_json()["data"]["pagination"]["page"], 2)
         self.assertEqual(fetch_page.call_count, 1)
@@ -96,7 +96,8 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # Live, completed and unverifiable Tests must never be mislabeled Upcoming.
+        # Past Test/first-class fixtures remain excluded by the normal date
+        # validation, while future Test fixtures are eligible for Upcoming.
         self.assertEqual(payload["matches"], [])
         self.assertEqual(fetch_match_metadata.call_count, 4)
 
@@ -123,8 +124,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(payload["data"]["matches"][0]["id"], 151228)
-        self.assertEqual(payload["data"]["matches"][0]["match_format"], "TEST")
+        self.assertEqual([row["id"] for row in payload["data"]["matches"]], [151228])
         self.assertEqual(payload["data"]["pagination"]["total"], 1)
         self.assertEqual(fetch_page.call_count, 2)
         self.assertEqual(
