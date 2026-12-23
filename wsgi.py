@@ -139,10 +139,13 @@ def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
     """
     now = time.time() if now is None else now
     with _webhook_queue_lock:
-        due_ids = [
-            match_id for match_id, item in _pending_webhooks.items()
-            if item["next_attempt_at"] <= now
-        ]
+        due_ids = sorted(
+            (
+                match_id for match_id, item in _pending_webhooks.items()
+                if item["next_attempt_at"] <= now
+            ),
+            key=lambda match_id: _pending_webhooks[match_id]["next_attempt_at"],
+        )[:max(1, max_workers)]
     if not due_ids:
         return 0
 
