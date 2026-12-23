@@ -9,11 +9,10 @@ import time
 import requests
 
 from app import main as cricket_main
-from app.espn_provider import espn_blueprint
+from app.data_recovery import recover_match_data
 
 logger = logging.getLogger(__name__)
 app = cricket_main.create_app()
-app.register_blueprint(espn_blueprint)
 
 # Keep the most recently published fixture metadata so score pushes contain
 # the teams/format needed by BigDaddy without a second provider GET.
@@ -37,8 +36,17 @@ cricket_main.extract_live_matches = _capture_live_fixtures
 _original_fetch_match_detail = cricket_main.fetch_match_detail
 
 
+def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
+    soup, score, error = _original_fetch_match_detail(match_id, *args, **kwargs)
+    recovered = recover_match_data(match_id, score or {})
+    if recovered and soup is None:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup("<html></html>", "lxml")
+    return soup, recovered or score, error
+
+
 def _push_score_when_changed(match_id, *args, **kwargs):
-    result = _original_fetch_match_detail(match_id, *args, **kwargs)
+    result = _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs)
     soup, score, error = result
     if soup is None or not isinstance(score, dict):
         return result
