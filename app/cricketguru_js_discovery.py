@@ -1,0 +1,151 @@
+"""Inspect CricketGuru's public JavaScript bundles for API route hints.
+
+This endpoint is diagnostic only: it never calls discovered API candidates or
+claims that a candidate is a working cricket-data endpoint.
+"""
+import logging
+import re
+from urllib.parse import urlparse, urlunparse
+
+import requests
+from bs4 import BeautifulSoup
+from flask import Blueprint, jsonify
+
+from app.cricketguru_provider import (
+    BASE_URL,
+    LIVE_SCORES_URL,
+    REQUEST_TIMEOUT,
+    _HEADERS,
+    _safe_site_url,
+    _fetch_public_page,
+)
+
+logger = logging.getLogger(__name__)
+javascript_discovery_blueprint = Blueprint(
+    "cricketguru_javascript_discovery", __name__, url_prefix="/cricketguru"
+)
+
+_MAX_SCRIPTS = 8
+_MAX_SCRIPT_CHARS = 3_000_000
+_ABSOLUTE_URL = re.compile(r"""(?:https?:)?//[A-Za-z0-9.-]+(?::\d+)?/[^\s"'\x60<>\\]*""", re.I)
+_API_PATH = re.compile(
+    r"""['"\x60]((?:/api/|/v[0-9]+/|/graphql\b|/live[-_/]?matches\b|/matches/)[^'"\x60\s<>\\]*)""",
+    re.I,
+)
+_BASE_URL = re.compile(
+    r"""(?:baseURL|apiBaseUrl|apiUrl|API_URL)\s*[:=]\s*['"\x60]([^'"\x60]+)['"\x60]""",
+    re.I,
+)
+
+
+def _clean_candidate(value):
+    value = value.replace("\\/", "/").strip()
+    if not value or len(value) > 500:
+        return None
+    if value.startswith("//"):
+        value = "https:" + value
+    if value.startswith("http://") or value.startswith("https://"):
+        parsed = urlparse(value)
+        if not parsed.hostname:
+            return None
+        # Keep only scheme, host and path; never expose query strings or fragments.
+        return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+    if value.startswith("/") and not value.startswith("//"):
+        return value.split("?", 1)[0].split("#", 1)[0]
+    return None
+
+
+def _extract_api_candidates(source):
+    found = set()
+    for pattern in (_ABSOLUTE_URL, _API_PATH, _BASE_URL):
+        for match in pattern.finditer(source):
+            candidate = _clean_candidate(match.group(1) if pattern is not _ABSOLUTE_URL else match.group(0))
+            if candidate:
+                parsed = urlparse(candidate)
+                path = parsed.path.lower()
+                host = (parsed.hostname or "").lower()
+                if (
+                    candidate.startswith("/")
+                    or "api" in host
+                    or any(token in path for token in ("/api/", "/v1/", "/v2/", "/graphql", "/live", "/matches/"))
+                ):
+                    found.add(candidate)
+    return sorted(found)
+
+
+def inspect_public_javascript():
+    try:
+        html = _fetch_public_page(LIVE_SCORES_URL)
+        soup = BeautifulSoup(html, "lxml")
+        script_urls = []
+        for tag in soup.find_all("script", src=True):
+            safe = _safe_site_url(tag.get("src"))
+            if safe and safe not in script_urls:
+                script_urls.append(safe)
+
+        inspected = []
+        candidates = set()
+        total_chars = 0
+        for script_url in script_urls[:_MAX_SCRIPTS]:
+            try:
+                response = requests.get(
+                    script_url,
+                    headers={**_HEADERS, "Accept": "application/javascript,text/javascript,*/*"},
+                    timeout=REQUEST_TIMEOUT,
+                    allow_redirects=True,
+                )
+                response.raise_for_status()
+                final = urlparse(response.url)
+                if final.scheme != "https" or final.hostname not in {
+                    "cricketguru.com", "www.cricketguru.com"
+                }:
+                    inspected.append({"script_url": script_url, "status": "redirect_rejected"})
+                    continue
+                source = response.text[: max(0, _MAX_SCRIPT_CHARS - total_chars)]
+                total_chars += len(source)
+                found = _extract_api_candidates(source)
+                candidates.update(found)
+                inspected.append({
+                    "script_url": script_url,
+                    "status": "inspected",
+                    "characters_scanned": len(source),
+                    "candidate_count": len(found),
+                })
+                if total_chars >= _MAX_SCRIPT_CHARS:
+                    break
+            except requests.Timeout:
+                inspected.append({"script_url": script_url, "status": "timeout"})
+            except requests.RequestException as exc:
+                logger.warning("CricketGuru JavaScript fetch failed: %s", exc)
+                inspected.append({"script_url": script_url, "status": "request_failed"})
+
+        return {
+            "success": True,
+            "provider": "cricketguru_website",
+            "source_url": LIVE_SCORES_URL,
+            "mode": "public_javascript_bundle_inspection",
+            "script_count": len(script_urls),
+            "scripts_inspected": len([item for item in inspected if item["status"] == "inspected"]),
+            "scripts": inspected,
+            "api_candidate_count": len(candidates),
+            "api_candidates": sorted(candidates)[:200],
+            "data_status": "javascript_assets_inspected" if inspected else "no_javascript_assets_found",
+            "note": "Candidates are unverified route hints; no candidate endpoint was called.",
+        }
+    except requests.Timeout:
+        return {
+            "success": False, "provider": "cricketguru_website",
+            "error": "upstream_timeout", "data_status": "upstream_unavailable",
+        }
+    except requests.RequestException as exc:
+        logger.warning("CricketGuru page fetch for JavaScript discovery failed: %s", exc)
+        return {
+            "success": False, "provider": "cricketguru_website",
+            "error": "upstream_request_failed", "data_status": "upstream_unavailable",
+        }
+
+
+@javascript_discovery_blueprint.get("/javascript-discovery")
+def javascript_discovery():
+    payload = inspect_public_javascript()
+    return jsonify(payload), 200 if payload.get("success") else 502
