@@ -8,7 +8,12 @@ from app.main import create_app, clear_schedule_cache
 class UpcomingScheduleEndpointTests(unittest.TestCase):
     def setUp(self):
         clear_schedule_cache()
+        self.crex_provider_patch = patch("app.main.fetch_crex_upcoming", return_value=[])
+        self.crex_provider_patch.start()
         self.client = create_app().test_client()
+
+    def tearDown(self):
+        self.crex_provider_patch.stop()
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
