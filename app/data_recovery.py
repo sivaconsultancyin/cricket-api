@@ -232,7 +232,7 @@ def recover_match_data(match_id, primary_data):
     now = time.monotonic()
     with _recovery_lock:
         last_attempt = _last_recovery_attempt.get(normalized_id, 0.0)
-        if now - last_attempt < _RECOVERY_COOLDOWN_SECONDS:
+        if last_attempt and now - last_attempt < _RECOVERY_COOLDOWN_SECONDS:
             return data
         _last_recovery_attempt[normalized_id] = now
 
