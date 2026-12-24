@@ -19,6 +19,7 @@ class WebhookPriorityTests(unittest.TestCase):
         with wsgi._webhook_queue_lock:
             wsgi._pending_webhooks.clear()
             wsgi._last_pushed_hashes.clear()
+            wsgi._abandoned_webhook_hashes.clear()
         self.env = patch.dict(os.environ, {
             "BIGDADDY_WEBHOOK_URL": "https://example.test/webhook",
             "BIGDADDY_WEBHOOK_SECRET": "test-secret",
@@ -51,6 +52,25 @@ class WebhookPriorityTests(unittest.TestCase):
         self.assertEqual(post.call_count, 5)
         with wsgi._webhook_queue_lock:
             self.assertNotIn("retry-match:live_score", wsgi._pending_webhooks)
+            self.assertEqual(wsgi._abandoned_webhook_hashes["retry-match:live_score"], "retry-digest")
+
+    @patch.object(wsgi.requests, "post", side_effect=wsgi.requests.ConnectionError("temporary 503"))
+    def test_abandoned_digest_is_suppressed_until_payload_changes(self, post):
+        self.assertTrue(wsgi._enqueue_webhook("retry-match", "{}", {}, "same-digest", now=100))
+        for attempt_time in (100, 105, 120, 150, 210):
+            wsgi._deliver_pending_webhook("retry-match", "https://example.test/webhook", now=attempt_time)
+        self.assertEqual(post.call_count, 5)
+
+        # The unchanged provider payload cannot restart its retry cycle.
+        self.assertFalse(wsgi._enqueue_webhook("retry-match", "{}", {}, "same-digest", now=220))
+        self.assertNotIn("retry-match:live_score", wsgi._pending_webhooks)
+        self.assertEqual(post.call_count, 5)
+
+        # A changed score produces a new digest and is immediately eligible.
+        self.assertTrue(wsgi._enqueue_webhook("retry-match", "{\"runs\":13}", {}, "changed-digest", now=220))
+        self.assertIn("retry-match:live_score", wsgi._pending_webhooks)
+        self.assertEqual(wsgi._pending_webhooks["retry-match:live_score"]["attempts"], 0)
+        self.assertNotIn("retry-match:live_score", wsgi._abandoned_webhook_hashes)
 
     @patch.object(wsgi.requests, "post", return_value=_Response())
     def test_live_score_is_delivered_before_scorecard(self, post):
