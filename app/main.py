@@ -14,6 +14,7 @@ from .scraper import (
     fetch_page,
     fetch_cricbuzz_match_json,
     fetch_json,
+    parse_cricbuzz_json,
     extract_live_matches,
     extract_start_time_from_match_page,
     extract_match_data,
@@ -396,6 +397,11 @@ logger = logging.getLogger(__name__)
 # alternating the live/score phase. The two public routes share this snapshot.
 _live_match_ids = []
 _live_match_ids_lock = Lock()
+# Final-result lookups are separate from the live-only score cache. Keep terminal
+# scorecards briefly so backend retries do not repeatedly scrape Cricbuzz.
+_final_result_snapshots = {}
+_final_result_snapshots_lock = Lock()
+_final_result_fetch_locks = {}
 _live_score_snapshots = {}
 _live_score_snapshots_lock = Lock()
 _live_score_fetch_locks = {}
@@ -1065,6 +1071,70 @@ def create_app():
             'extras': data.get('extras'),
             'fall_of_wickets': data.get('fall_of_wickets', []),
         })
+
+    @app.route('/matches/<int:match_id>/result', methods=['GET'])
+    def match_result(match_id):
+        """Fetch a compact final-result snapshot even after a match leaves the live feed.
+
+        This endpoint deliberately does not expose commentary, ball-by-ball data,
+        or player scorecards. It fetches one Cricbuzz scorecard JSON payload and
+        caches the normalized result in memory; no database writes are performed.
+        """
+        if match_id <= 0:
+            return error_response(400, 'INVALID_MATCH_ID', 'match_id must be positive')
+
+        now = time.monotonic()
+        with _final_result_snapshots_lock:
+            cached = _final_result_snapshots.get(match_id)
+            fetch_lock = _final_result_fetch_locks.setdefault(match_id, Lock())
+        if cached and cached[0] > now:
+            return success_response(cached[1])
+
+        with fetch_lock:
+            now = time.monotonic()
+            with _final_result_snapshots_lock:
+                cached = _final_result_snapshots.get(match_id)
+            if cached and cached[0] > now:
+                return success_response(cached[1])
+
+            payload, fetch_error = fetch_json(
+                f"{Config.CRICBUZZ_URL}/api/mcenter/scorecard/{match_id}"
+            )
+            if payload is None:
+                if fetch_error in ('timeout', 'connection_error', 'http_502', 'http_503', 'http_504'):
+                    return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz result is temporarily unavailable')
+                return error_response(404, 'RESULT_NOT_AVAILABLE', 'No result scorecard is available for this match')
+
+            data = parse_cricbuzz_json(match_id, payload, payload)
+            if not data or not data.get('title'):
+                return error_response(404, 'RESULT_NOT_AVAILABLE', 'Cricbuzz did not return a usable scorecard')
+
+            status = str(data.get('status') or 'Unknown').strip()
+            innings = data.get('innings') if isinstance(data.get('innings'), list) else []
+            compact_innings = [{
+                'innings_number': item.get('innings_number'),
+                'batting_team': item.get('batting_team'),
+                'runs': item.get('runs'),
+                'wickets': item.get('wickets'),
+                'overs': item.get('overs'),
+                'extras': item.get('extras'),
+            } for item in innings if isinstance(item, dict)]
+            result_data = {
+                'match_id': match_id,
+                'title': data.get('title'),
+                'teams': (data.get('teams') or [])[:2],
+                'status': status,
+                'result': status,
+                'current_innings': data.get('current_innings'),
+                'innings': compact_innings,
+                'source': 'cricbuzz',
+                'final_result_only': True,
+            }
+            # Cache live/non-terminal responses briefly, completed results longer.
+            ttl = 300 if re.search(r'\\b(complete|completed|result|won|drawn|abandoned|no\\s+result|match\\s+over)\\b', status, re.I) else 30
+            with _final_result_snapshots_lock:
+                _final_result_snapshots[match_id] = (time.monotonic() + ttl, result_data)
+            return success_response(result_data)
 
     @app.route('/matches/<int:match_id>/graphs', methods=['GET'])
     @cache_ttl(20)
