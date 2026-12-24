@@ -687,7 +687,7 @@ def create_app():
         })
 
     @app.route('/live-matches', methods=['GET'])
-    @cache_ttl(300)
+    @cache_ttl(10)
     def live_matches():
         """Return all currently live matches with start times."""
         url = f"{Config.CRICBUZZ_URL}/"
