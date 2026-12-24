@@ -40,6 +40,18 @@ class WebhookPriorityTests(unittest.TestCase):
         payload = json.loads(base64.b64decode(envelope["payload"]))
         return payload["event_type"]
 
+    @patch.object(wsgi.requests, "post", side_effect=wsgi.requests.ConnectionError("temporary 503"))
+    def test_webhook_retry_uses_bounded_backoff_and_stops_after_five_attempts(self, post):
+        self.assertTrue(wsgi._enqueue_webhook(
+            "retry-match", "{}", {}, "retry-digest", now=100
+        ))
+        for attempt_time in (100, 105, 120, 150, 210):
+            wsgi._deliver_pending_webhook("retry-match", "https://example.test/webhook",
+                                          now=attempt_time)
+        self.assertEqual(post.call_count, 5)
+        with wsgi._webhook_queue_lock:
+            self.assertNotIn("retry-match:live_score", wsgi._pending_webhooks)
+
     @patch.object(wsgi.requests, "post", return_value=_Response())
     def test_live_score_is_delivered_before_scorecard(self, post):
         score = {
