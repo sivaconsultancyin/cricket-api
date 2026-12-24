@@ -20,6 +20,7 @@ app = cricket_main.create_app()
 _latest_fixtures = {}
 _last_pushed_hashes = {}
 _pending_webhooks = {}
+_abandoned_webhook_hashes = {}
 _webhook_queue_lock = Lock()
 WEBHOOK_QUEUE_LIMIT = 500
 WEBHOOK_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0, 60.0)
@@ -85,6 +86,11 @@ def _enqueue_webhook(match_id, envelope, headers, digest, event_type="live_score
     now = time.time() if now is None else now
     key = str(match_id) + ":" + event_type
     with _webhook_queue_lock:
+        abandoned_digest = _abandoned_webhook_hashes.get(key)
+        if abandoned_digest == digest:
+            return False
+        if abandoned_digest is not None and abandoned_digest != digest:
+            _abandoned_webhook_hashes.pop(key, None)
         if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
             scorecard_keys = [k for k, value in _pending_webhooks.items() if value.get("event_type") == "scorecard"]
             if event_type == "scorecard" and not scorecard_keys:
@@ -136,6 +142,9 @@ def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now
                 attempts = current["attempts"] + 1
                 if attempts >= WEBHOOK_MAX_ATTEMPTS:
                     _pending_webhooks.pop(key, None)
+                    # Prevent the next provider poll from restarting retries for this payload.
+                    # A changed digest is allowed through _enqueue_webhook.
+                    _abandoned_webhook_hashes[key] = snapshot["digest"]
                     logger.error(
                         "BigDaddy score webhook abandoned after %s attempts match_id=%s",
                         attempts, key,
