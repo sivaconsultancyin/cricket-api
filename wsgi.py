@@ -23,7 +23,7 @@ _pending_webhooks = {}
 _webhook_queue_lock = Lock()
 WEBHOOK_QUEUE_LIMIT = 500
 WEBHOOK_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0, 60.0)
-WEBHOOK_MAX_ATTEMPTS = len(WEBHOOK_RETRY_DELAYS_SECONDS)
+WEBHOOK_MAX_ATTEMPTS = 5
 
 
 def _capture_live_fixtures(soup, *args, **kwargs):
