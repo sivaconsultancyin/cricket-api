@@ -833,16 +833,18 @@ def create_app():
             r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
             re.IGNORECASE
         )
+        softball_count = sum(1 for match in matches if _is_softball_match(match))
+        matches = [match for match in matches if not _is_softball_match(match)]
         scheduled = []
-        rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
+        rejected = {
+            "not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0,
+            "result_title": 0, "softball": softball_count,
+        }
 
-        # Enrich team-less schedule cards before the validation loop rejects them.
+        # Enrich only cricket fixtures; skip unrelated sports before provider lookups.
         matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
-            if _is_softball_match(match):
-                rejected["softball"] = rejected.get("softball", 0) + 1
-                continue
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
                 continue
