@@ -443,7 +443,8 @@ def _live_score_poll_loop():
                     "Live-score poller heartbeat state=waiting_for_discovery live_match_count=0"
                 )
                 last_heartbeat = now
-            time.sleep(3)
+            # No live fixtures: let the discovery loop wake the poller every 10 minutes.
+            time.sleep(600)
             continue
 
         started = time.monotonic()
@@ -500,7 +501,7 @@ def start_live_score_poller():
             daemon=True,
         ).start()
         _poller_started = True
-        logger.info("Live-score provider poller started: refreshes all live matches every 3 seconds (max 3 concurrent)")
+        logger.info("Live-score provider poller started: refreshes live matches every 3 seconds (max 3 concurrent); idle interval 600 seconds")
 
 
 # Shared schedule snapshot: live and upcoming endpoints consume the same
@@ -553,7 +554,9 @@ def get_schedule_snapshot():
 
         if soup is not None:
             _schedule_cache.update(
-                expires_at=time.monotonic() + 45.0,
+                # Upcoming fixture discovery is hourly; live scores use the
+                # independent three-second in-memory poller.
+                expires_at=time.monotonic() + 3600.0,
                 soup=soup,
                 matches=list(matches),
                 error=None,
