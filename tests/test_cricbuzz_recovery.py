@@ -121,6 +121,9 @@ class CricbuzzRecoveryTests(unittest.TestCase):
         self.assertEqual(fetch_page.call_count, len(data_recovery.HTML_FALLBACK_PATHS) + len(data_recovery.MOBILE_FALLBACK_PATHS))
 
     def test_recovery_uses_cricbuzz_html_and_marks_recovered_fields(self):
+        # The cooldown is process-local; isolate this match from prior tests.
+        with data_recovery._recovery_lock:
+            data_recovery._last_recovery_attempt.pop(123, None)
         html = BeautifulSoup(
             '<link rel="canonical" href="https://www.cricbuzz.com/live-cricket-scorecard/123">'
             '<h1 class="cb-nav-hdr">Alpha vs Beta</h1>', "lxml"
