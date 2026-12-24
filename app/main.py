@@ -701,16 +701,19 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
+        # Reject unrelated sports before any optional match-centre enrichment.
+        softball_count = sum(1 for item in matches if _is_softball_match(item))
+        matches = [item for item in matches if not _is_softball_match(item)]
         matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
             try:
-                if _is_softball_match(item):
-                    continue
                 if _is_live_match_status(item.get("status")):
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
+        if softball_count:
+            logger.info("Filtered %s softball entries from live feed", softball_count)
 
         # Reconcile older Test fixtures through the match-facts endpoint only.
         # This preserves status validation without fetching their scorecards.
@@ -722,6 +725,8 @@ def create_app():
             now = datetime.now(timezone.utc)
             candidates = []
             for item in schedule_matches:
+                if _is_softball_match(item):
+                    continue
                 fmt = str(item.get("match_format") or "").strip().upper()
                 if fmt not in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}:
                     continue
@@ -768,6 +773,9 @@ def create_app():
 
         clean_matches = []
         for m in by_id.values():
+            # Final guard: never expose a softball event through the live feed.
+            if _is_softball_match(m):
+                continue
             # Only return matches explicitly identified as currently in play.
             if str(m.get('status', '')).strip().lower() != 'live':
                 continue
