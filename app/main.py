@@ -1131,7 +1131,7 @@ def create_app():
                 'final_result_only': True,
             }
             # Cache live/non-terminal responses briefly, completed results longer.
-            ttl = 300 if re.search(r'\\b(complete|completed|result|won|drawn|abandoned|no\\s+result|match\\s+over)\\b', status, re.I) else 30
+            ttl = 300 if re.search(r'\\b(won|drawn|abandoned|no\\s+result|match\\s+over)\\b', status, re.I) else 30
             with _final_result_snapshots_lock:
                 _final_result_snapshots[match_id] = (time.monotonic() + ttl, result_data)
             return success_response(result_data)
