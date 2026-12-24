@@ -52,7 +52,7 @@ def _is_softball_match(match):
         *(match.get("teams") or []),
     ]
     return any(
-        re.search(r"\\bsoft\\s*ball\\b", str(value or ""), re.IGNORECASE)
+        re.search(r"\bsoft\s*ball\b", str(value or ""), re.IGNORECASE)
         for value in fields
     )
 
@@ -705,6 +705,8 @@ def create_app():
         by_id = {}
         for item in matches:
             try:
+                if _is_softball_match(item):
+                    continue
                 if _is_live_match_status(item.get("status")):
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
