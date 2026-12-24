@@ -68,6 +68,11 @@ def test_excludes_softball_but_keeps_womens_cricket():
         "match_format": "T20",
     })
     assert _is_softball_match({
+        "title": "Regional Soft Ball League",
+        "teams": ["Club A", "Club B"],
+        "match_format": "T20",
+    })
+    assert _is_softball_match({
         "title": "City League",
         "sport": "Softball",
         "teams": ["A", "B"],
