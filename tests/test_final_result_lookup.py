@@ -66,7 +66,7 @@ class FinalResultLookupTests(unittest.TestCase):
     def test_missing_result_is_not_fabricated(self, fetch_json):
         response = self.client.get("/matches/151657/result")
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.get_json()["error"]["code"], "RESULT_NOT_AVAILABLE")
+        self.assertEqual(response.get_json()["error"], "RESULT_NOT_AVAILABLE")
 
 
 if __name__ == "__main__":
