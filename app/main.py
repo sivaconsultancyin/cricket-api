@@ -3,7 +3,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from markupsafe import escape
@@ -377,6 +377,7 @@ _live_score_snapshots = {}
 _live_score_snapshots_lock = Lock()
 _live_score_fetch_locks = {}
 _poller_start_lock = Lock()
+_poller_wakeup = Event()
 _poller_started = False
 
 
@@ -390,6 +391,8 @@ def set_live_match_ids(match_ids):
             continue
     with _live_match_ids_lock:
         _live_match_ids[:] = list(dict.fromkeys(normalized))
+    if normalized:
+        _poller_wakeup.set()
 
 
 def get_polled_match_detail(match_id):
@@ -444,7 +447,8 @@ def _live_score_poll_loop():
                 )
                 last_heartbeat = now
             # No live fixtures: let the discovery loop wake the poller every 10 minutes.
-            time.sleep(600)
+            _poller_wakeup.wait(timeout=600)
+            _poller_wakeup.clear()
             continue
 
         started = time.monotonic()
