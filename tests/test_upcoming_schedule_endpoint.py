@@ -74,15 +74,16 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
+        started = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
         extract_live_matches.return_value = [
             {"id": 201, "teams": ["South Africa", "England"], "title": "South Africa vs England, 1st Test",
-             "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+             "status": "upcoming", "match_format": "TEST", "start_time": started},
             {"id": 202, "teams": ["Australia", "New Zealand"], "title": "Australia vs New Zealand, 2nd Test",
-             "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+             "status": "upcoming", "match_format": "TEST", "start_time": started},
             {"id": 203, "teams": ["India", "Sri Lanka"], "title": "India vs Sri Lanka, Test",
-             "status": "upcoming", "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00"},
+             "status": "upcoming", "match_format": "TEST", "start_time": started},
             {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
-             "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": "2026-12-19T08:00:00+00:00"},
+             "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
         ]
         fetch_match_metadata.side_effect = [
             (object(), {"status": "Day 2: South Africa batting", "scorecard_available": True,
@@ -147,24 +148,25 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             "status": "live", "match_format": "T20",
             "start_time": "2026-12-20T08:00:00+00:00",
         }
+        started = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
         test_live = {
             "id": 201, "teams": ["South Africa", "England"],
             "title": "South Africa vs England, 1st Test", "status": "upcoming",
-            "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
+            "match_format": "TEST", "start_time": started,
         }
         test_done = {
             "id": 202, "teams": ["Australia", "New Zealand"],
             "title": "Australia vs New Zealand, 2nd Test", "status": "upcoming",
-            "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
+            "match_format": "TEST", "start_time": started,
         }
         test_unknown = {
             "id": 203, "teams": ["India", "Sri Lanka"],
             "title": "India vs Sri Lanka, Test", "status": "upcoming",
-            "match_format": "TEST", "start_time": "2026-12-19T08:00:00+00:00",
+            "match_format": "TEST", "start_time": started,
         }
         first_class_live = {
             "id": 204, "teams": ["A", "B"], "title": "A vs B, First Class", "status": "upcoming",
-            "match_format": "FIRST_CLASS", "start_time": "2026-12-19T08:00:00+00:00",
+            "match_format": "FIRST_CLASS", "start_time": started,
         }
         extract_live_matches.side_effect = [[live_homepage], [test_live, test_done, test_unknown, first_class_live]]
 

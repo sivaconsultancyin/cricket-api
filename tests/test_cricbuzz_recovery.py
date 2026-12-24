@@ -108,7 +108,22 @@ class CricbuzzRecoveryTests(unittest.TestCase):
         fetch_page.assert_not_called()
         self.assertEqual(result["title"], "Alpha vs Beta")
 
+    def test_recovery_cooldown_prevents_repeated_provider_fallbacks(self):
+        match_id = 887654
+        data_recovery._last_recovery_attempt.pop(match_id, None)
+        with patch.object(data_recovery.scraper, "fetch_json", return_value=(None, "no_content")) as fetch_json, \
+             patch.object(data_recovery.scraper, "fetch_page", return_value=(None, "http_404")) as fetch_page:
+            first = data_recovery.recover_match_data(match_id, {"match_id": match_id})
+            second = data_recovery.recover_match_data(match_id, {"match_id": match_id})
+        self.assertIn("data_recovery", first)
+        self.assertNotIn("data_recovery", second)
+        fetch_json.assert_called_once()
+        self.assertEqual(fetch_page.call_count, len(data_recovery.HTML_FALLBACK_PATHS) + len(data_recovery.MOBILE_FALLBACK_PATHS))
+
     def test_recovery_uses_cricbuzz_html_and_marks_recovered_fields(self):
+        # The cooldown is process-local; isolate this match from prior tests.
+        with data_recovery._recovery_lock:
+            data_recovery._last_recovery_attempt.pop(123, None)
         html = BeautifulSoup(
             '<link rel="canonical" href="https://www.cricbuzz.com/live-cricket-scorecard/123">'
             '<h1 class="cb-nav-hdr">Alpha vs Beta</h1>', "lxml"

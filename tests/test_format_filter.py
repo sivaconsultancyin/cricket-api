@@ -1,6 +1,7 @@
 from bs4 import BeautifulSoup
 
 from app.scraper import clean_team_name, extract_match_data, extract_match_format, is_test_match
+from app.main import _is_softball_match
 
 
 def test_filters_unofficial_test_from_title():
@@ -57,3 +58,27 @@ def test_detects_match_formats():
     assert extract_match_format("India vs Sri Lanka, 3rd ODI") == "ODI"
     assert extract_match_format("Stars vs Strikers, Big Bash League") == "League/Domestic"
     assert extract_match_format("India A vs England A, unofficial Test") is None
+
+
+
+def test_excludes_softball_but_keeps_womens_cricket():
+    assert _is_softball_match({
+        "title": "India vs Australia Softball Championship",
+        "teams": ["India", "Australia"],
+        "match_format": "T20",
+    })
+    assert _is_softball_match({
+        "title": "Regional Soft Ball League",
+        "teams": ["Club A", "Club B"],
+        "match_format": "T20",
+    })
+    assert _is_softball_match({
+        "title": "City League",
+        "sport": "Softball",
+        "teams": ["A", "B"],
+    })
+    assert not _is_softball_match({
+        "title": "India Women vs Australia Women, 2nd T20I",
+        "teams": ["India Women", "Australia Women"],
+        "match_format": "T20",
+    })

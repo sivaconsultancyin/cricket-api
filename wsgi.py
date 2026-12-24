@@ -20,10 +20,11 @@ app = cricket_main.create_app()
 _latest_fixtures = {}
 _last_pushed_hashes = {}
 _pending_webhooks = {}
+_abandoned_webhook_hashes = {}
 _webhook_queue_lock = Lock()
 WEBHOOK_QUEUE_LIMIT = 500
-WEBHOOK_RETRY_BASE_SECONDS = 2.0
-WEBHOOK_RETRY_MAX_SECONDS = 60.0
+WEBHOOK_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0, 60.0)
+WEBHOOK_MAX_ATTEMPTS = 5
 
 
 def _capture_live_fixtures(soup, *args, **kwargs):
@@ -85,6 +86,11 @@ def _enqueue_webhook(match_id, envelope, headers, digest, event_type="live_score
     now = time.time() if now is None else now
     key = str(match_id) + ":" + event_type
     with _webhook_queue_lock:
+        abandoned_digest = _abandoned_webhook_hashes.get(key)
+        if abandoned_digest == digest:
+            return False
+        if abandoned_digest is not None and abandoned_digest != digest:
+            _abandoned_webhook_hashes.pop(key, None)
         if key not in _pending_webhooks and len(_pending_webhooks) >= WEBHOOK_QUEUE_LIMIT:
             scorecard_keys = [k for k, value in _pending_webhooks.items() if value.get("event_type") == "scorecard"]
             if event_type == "scorecard" and not scorecard_keys:
@@ -97,7 +103,7 @@ def _enqueue_webhook(match_id, envelope, headers, digest, event_type="live_score
                 logger.error("Webhook queue full; cannot enqueue live score match_id=%s", match_id)
                 return False
         current = _pending_webhooks.get(key)
-        attempts = current["attempts"] if current else 0
+        attempts = current["attempts"] if current and current.get("digest") == digest else 0
         _pending_webhooks[key] = {
             "match_id": str(match_id), "event_type": event_type,
             "priority": 0 if event_type == "live_score" else 1,
@@ -134,10 +140,18 @@ def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now
             current = _pending_webhooks.get(key)
             if current and current["digest"] == snapshot["digest"]:
                 attempts = current["attempts"] + 1
-                delay = min(WEBHOOK_RETRY_BASE_SECONDS * (2 ** min(attempts - 1, 10)),
-                            WEBHOOK_RETRY_MAX_SECONDS)
-                current["attempts"] = attempts
-                current["next_attempt_at"] = now + delay
+                if attempts >= WEBHOOK_MAX_ATTEMPTS:
+                    _pending_webhooks.pop(key, None)
+                    # Prevent the next provider poll from restarting retries for this payload.
+                    # A changed digest is allowed through _enqueue_webhook.
+                    _abandoned_webhook_hashes[key] = snapshot["digest"]
+                    logger.error(
+                        "BigDaddy score webhook abandoned after %s attempts match_id=%s",
+                        attempts, key,
+                    )
+                else:
+                    current["attempts"] = attempts
+                    current["next_attempt_at"] = now + WEBHOOK_RETRY_DELAYS_SECONDS[attempts - 1]
         logger.warning("BigDaddy score webhook retry scheduled match_id=%s error=%s", key, exc)
         return False
 
@@ -299,7 +313,10 @@ def _discover_live_matches_loop():
                     logger.warning("Live-match discovery returned HTTP %s", response.status_code)
         except Exception:
             logger.exception("Live-match discovery failed")
-        time.sleep(15)
+        with cricket_main._live_match_ids_lock:
+            has_live_matches = bool(cricket_main._live_match_ids)
+        # Avoid waking the provider just to rediscover an empty live feed.
+        time.sleep(15 if has_live_matches else 600)
 
 
 # Discovery and score polling run only in the dedicated background process

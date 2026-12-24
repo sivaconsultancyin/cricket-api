@@ -15,11 +15,12 @@ class LiveMatchesEndpointTests(unittest.TestCase):
             self.previous_live_ids = list(main._live_match_ids)
             main._live_match_ids[:] = [12345]
 
+    @patch("app.main.set_live_match_ids")
     @patch("app.main.fetch_match_detail")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
     def test_live_endpoint_reuses_successful_scrape_for_three_seconds(
-        self, fetch_page, extract_live_matches, fetch_match_detail
+        self, fetch_page, extract_live_matches, fetch_match_detail, set_live_match_ids
     ):
         fetch_page.return_value = (object(), None)
         extract_live_matches.return_value = [{

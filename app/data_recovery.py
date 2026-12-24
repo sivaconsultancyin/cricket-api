@@ -1,10 +1,19 @@
 """Cricbuzz-only field-level recovery for incomplete cricket match data."""
 import logging
 import re
+import time
+from threading import Lock
 
 from . import scraper
 
 logger = logging.getLogger(__name__)
+
+# Recovery endpoints are much heavier than primary score JSON. Prevent
+# persistently absent optional fields from triggering several provider
+# requests on every score refresh.
+_RECOVERY_COOLDOWN_SECONDS = 120.0
+_recovery_lock = Lock()
+_last_recovery_attempt = {}
 
 HTML_FALLBACK_PATHS = (
     "/live-cricket-scorecard/{match_id}",
@@ -219,6 +228,13 @@ def recover_match_data(match_id, primary_data):
     missing = _missing_fields(data)
     if not missing:
         return data
+
+    now = time.monotonic()
+    with _recovery_lock:
+        last_attempt = _last_recovery_attempt.get(normalized_id, 0.0)
+        if last_attempt and now - last_attempt < _RECOVERY_COOLDOWN_SECONDS:
+            return data
+        _last_recovery_attempt[normalized_id] = now
 
     attempted = []
     recovered = []

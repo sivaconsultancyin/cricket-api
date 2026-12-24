@@ -3,7 +3,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import wraps
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from markupsafe import escape
@@ -33,6 +33,29 @@ def _team_name_is_unresolved(name):
 def _match_has_unresolved_teams(match):
     teams = match.get("teams") or []
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
+
+def _is_softball_match(match):
+    """Exclude softball fixtures from this cricket-only provider feed."""
+    if not isinstance(match, dict):
+        return False
+    fields = [
+        match.get("title"),
+        match.get("match_format"),
+        match.get("format"),
+        match.get("match_type"),
+        match.get("matchType"),
+        match.get("series"),
+        match.get("series_name"),
+        match.get("seriesName"),
+        match.get("sport"),
+        match.get("sport_name"),
+        *(match.get("teams") or []),
+    ]
+    return any(
+        re.search(r"\bsoft\s*ball\b", str(value or ""), re.IGNORECASE)
+        for value in fields
+    )
+
 
 def _is_live_match_status(status):
     """Accept only explicit in-progress provider states for scorecard work."""
@@ -377,6 +400,7 @@ _live_score_snapshots = {}
 _live_score_snapshots_lock = Lock()
 _live_score_fetch_locks = {}
 _poller_start_lock = Lock()
+_poller_wakeup = Event()
 _poller_started = False
 
 
@@ -390,6 +414,8 @@ def set_live_match_ids(match_ids):
             continue
     with _live_match_ids_lock:
         _live_match_ids[:] = list(dict.fromkeys(normalized))
+    if normalized:
+        _poller_wakeup.set()
 
 
 def get_polled_match_detail(match_id):
@@ -443,7 +469,9 @@ def _live_score_poll_loop():
                     "Live-score poller heartbeat state=waiting_for_discovery live_match_count=0"
                 )
                 last_heartbeat = now
-            time.sleep(3)
+            # No live fixtures: let the discovery loop wake the poller every 10 minutes.
+            _poller_wakeup.wait(timeout=600)
+            _poller_wakeup.clear()
             continue
 
         started = time.monotonic()
@@ -500,7 +528,7 @@ def start_live_score_poller():
             daemon=True,
         ).start()
         _poller_started = True
-        logger.info("Live-score provider poller started: refreshes all live matches every 3 seconds (max 3 concurrent)")
+        logger.info("Live-score provider poller started: refreshes live matches every 3 seconds (max 3 concurrent); idle interval 600 seconds")
 
 
 # Shared schedule snapshot: live and upcoming endpoints consume the same
@@ -553,7 +581,9 @@ def get_schedule_snapshot():
 
         if soup is not None:
             _schedule_cache.update(
-                expires_at=time.monotonic() + 45.0,
+                # Upcoming fixture discovery is hourly; live scores use the
+                # independent three-second in-memory poller.
+                expires_at=time.monotonic() + 3600.0,
                 soup=soup,
                 matches=list(matches),
                 error=None,
@@ -657,7 +687,7 @@ def create_app():
         })
 
     @app.route('/live-matches', methods=['GET'])
-    @cache_ttl(300)
+    @cache_ttl(10)
     def live_matches():
         """Return all currently live matches with start times."""
         url = f"{Config.CRICBUZZ_URL}/"
@@ -671,6 +701,9 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
+        # Reject unrelated sports before any optional match-centre enrichment.
+        softball_count = sum(1 for item in matches if _is_softball_match(item))
+        matches = [item for item in matches if not _is_softball_match(item)]
         matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
@@ -679,6 +712,8 @@ def create_app():
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
+        if softball_count:
+            logger.info("Filtered %s softball entries from live feed", softball_count)
 
         # Reconcile older Test fixtures through the match-facts endpoint only.
         # This preserves status validation without fetching their scorecards.
@@ -690,6 +725,8 @@ def create_app():
             now = datetime.now(timezone.utc)
             candidates = []
             for item in schedule_matches:
+                if _is_softball_match(item):
+                    continue
                 fmt = str(item.get("match_format") or "").strip().upper()
                 if fmt not in {"TEST", "TEST MATCH", "FIRST CLASS", "FIRST_CLASS", "FC"}:
                     continue
@@ -736,6 +773,9 @@ def create_app():
 
         clean_matches = []
         for m in by_id.values():
+            # Final guard: never expose a softball event through the live feed.
+            if _is_softball_match(m):
+                continue
             # Only return matches explicitly identified as currently in play.
             if str(m.get('status', '')).strip().lower() != 'live':
                 continue
@@ -801,10 +841,15 @@ def create_app():
             r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
             re.IGNORECASE
         )
+        softball_count = sum(1 for match in matches if _is_softball_match(match))
+        matches = [match for match in matches if not _is_softball_match(match)]
         scheduled = []
-        rejected = {"not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0, "result_title": 0}
+        rejected = {
+            "not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0,
+            "result_title": 0, "softball": softball_count,
+        }
 
-        # Enrich team-less schedule cards before the validation loop rejects them.
+        # Enrich only cricket fixtures; skip unrelated sports before provider lookups.
         matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
