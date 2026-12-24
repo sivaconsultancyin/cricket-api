@@ -34,6 +34,29 @@ def _match_has_unresolved_teams(match):
     teams = match.get("teams") or []
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
 
+def _is_softball_match(match):
+    """Exclude softball fixtures from this cricket-only provider feed."""
+    if not isinstance(match, dict):
+        return False
+    fields = [
+        match.get("title"),
+        match.get("match_format"),
+        match.get("format"),
+        match.get("match_type"),
+        match.get("matchType"),
+        match.get("series"),
+        match.get("series_name"),
+        match.get("seriesName"),
+        match.get("sport"),
+        match.get("sport_name"),
+        *(match.get("teams") or []),
+    ]
+    return any(
+        re.search(r"\\bsoft\\s*ball\\b", str(value or ""), re.IGNORECASE)
+        for value in fields
+    )
+
+
 def _is_live_match_status(status):
     """Accept only explicit in-progress provider states for scorecard work."""
     value = re.sub(r"\s+", " ", str(status or "")).strip().casefold()
@@ -815,6 +838,9 @@ def create_app():
         matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
+            if _is_softball_match(match):
+                rejected["softball"] = rejected.get("softball", 0) + 1
+                continue
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
                 continue
