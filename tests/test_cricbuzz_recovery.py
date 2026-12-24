@@ -118,7 +118,7 @@ class CricbuzzRecoveryTests(unittest.TestCase):
         self.assertIn("data_recovery", first)
         self.assertNotIn("data_recovery", second)
         fetch_json.assert_called_once()
-        fetch_page.assert_called_once()
+        self.assertEqual(fetch_page.call_count, len(data_recovery.HTML_FALLBACK_PATHS) + len(data_recovery.MOBILE_FALLBACK_PATHS))
 
     def test_recovery_uses_cricbuzz_html_and_marks_recovered_fields(self):
         html = BeautifulSoup(
