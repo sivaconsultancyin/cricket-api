@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Thread
@@ -76,10 +77,10 @@ def _has_live_score_evidence(score):
     current = score.get("current_score")
     if has_pair(current):
         return True
-    if isinstance(current, str) and __import__("re").search(r"\\b\\d{1,4}\\s*[/\\-]\\s*\\d{1,2}\\b", current):
+    if isinstance(current, str) and re.search(r"\b\d{1,4}\s*[/\-]\s*\d{1,2}\b", current):
         return True
     score_text = score.get("score_text")
-    if isinstance(score_text, str) and __import__("re").search(r"\\b\\d{1,4}\\s*[/\\-]\\s*\\d{1,2}\\b", score_text):
+    if isinstance(score_text, str) and re.search(r"\b\d{1,4}\s*[/\-]\s*\d{1,2}\b", score_text):
         return True
     innings = score.get("innings_scores") or score.get("innings") or []
     return isinstance(innings, list) and any(has_pair(item) for item in innings)
@@ -123,9 +124,9 @@ def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live
     if event_type == "scorecard":
         fields = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details", "scorecard_available", "scorecard_status")
         digest_source = json.dumps({field: score.get(field) for field in fields}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        digest = hashlib.sha256(digest_source).hexdigest()
     else:
-        digest_source = _live_score_digest(match_id, score).encode("ascii")
-    digest = hashlib.sha256(digest_source).hexdigest() if event_type == "scorecard" else _live_score_digest(match_id, score)
+        digest = _live_score_digest(match_id, score)
     timestamp = str(int(time.time()))
     signed = (timestamp + "." + encoded_payload).encode("ascii")
     signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
