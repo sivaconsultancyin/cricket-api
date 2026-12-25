@@ -755,7 +755,7 @@ def create_app():
     @app.route('/upcoming-matches', methods=['GET'])
     @cache_ttl(60)
     def upcoming_matches():
-        """Return scheduled fixtures across all available cricket formats."""
+        """Return supported scheduled cricket fixtures, excluding Test formats."""
         # The homepage only contains a small "current matches" carousel. It
         # omits future fixtures (including dates later in the current month).
         # Use Cricbuzz's all-categories schedule page as the source of truth.
@@ -791,7 +791,7 @@ def create_app():
         # Publish only verifiable future fixtures: a real date/time, two teams,
         # and no result wording. This prevents historical "Won" cards and
         # title-only links from being mislabeled as Upcoming.
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
         result_words = re.compile(
             r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
