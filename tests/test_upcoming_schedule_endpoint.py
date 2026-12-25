@@ -31,9 +31,9 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        self.assertEqual([row["id"] for row in first.get_json()["data"]["matches"]], [1])
-        self.assertEqual([row["id"] for row in second.get_json()["data"]["matches"]], [2])
-        self.assertEqual(first.get_json()["data"]["pagination"]["total"], 2)
+        self.assertEqual([row["id"] for row in first.get_json()["data"]["matches"]], [2])
+        self.assertEqual([row["id"] for row in second.get_json()["data"]["matches"]], [])
+        self.assertEqual(first.get_json()["data"]["pagination"]["total"], 1)
         self.assertEqual(second.get_json()["data"]["pagination"]["page"], 2)
         self.assertEqual(fetch_page.call_count, 1)
         self.assertEqual(
@@ -64,17 +64,17 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([row["id"] for row in payload["matches"]], [10])
-        self.assertEqual(payload["pagination"]["total"], 1)
+        self.assertEqual(payload["matches"], [])
+        self.assertEqual(payload["pagination"]["total"], 0)
 
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_past_test_matches_are_checked_against_match_centre_not_date_only(
+    def test_test_and_first_class_fixtures_are_filtered_before_metadata_enrichment(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
-        started = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        started = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
         extract_live_matches.return_value = [
             {"id": 201, "teams": ["South Africa", "England"], "title": "South Africa vs England, 1st Test",
              "status": "upcoming", "match_format": "TEST", "start_time": started},
@@ -85,22 +85,13 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
         ]
-        fetch_match_metadata.side_effect = [
-            (object(), {"status": "Day 2: South Africa batting", "scorecard_available": True,
-                        "current_score": {"runs": 100}}, None),
-            (object(), {"status": "Match drawn", "scorecard_available": False}, None),
-            (None, None, "timeout"),
-            (object(), {"status": "Day 3", "scorecard_available": True}, None),
-        ]
-
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # Past Test/first-class fixtures remain excluded by the normal date
-        # validation, while future Test fixtures are eligible for Upcoming.
+        # All Test and first-class fixtures are rejected before metadata lookups.
         self.assertEqual(payload["matches"], [])
-        self.assertEqual(fetch_match_metadata.call_count, 4)
+        fetch_match_metadata.assert_not_called()
 
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
@@ -113,9 +104,9 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         fixture = {
             "id": 151228,
             "teams": ["Australia", "New Zealand"],
-            "title": "Australia vs New Zealand, 2nd Test",
+            "title": "Australia vs New Zealand, 2nd T20I",
             "status": "upcoming",
-            "match_format": "TEST",
+            "match_format": "T20",
             "start_time": future_start,
         }
         fetch_page.side_effect = [(desktop_soup, None), (mobile_soup, None)]
@@ -137,64 +128,27 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_live_feed_includes_verified_long_running_tests_only(
+    def test_live_feed_excludes_test_and_first_class_without_metadata_requests(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
-        homepage = object()
-        schedule = object()
-        fetch_page.side_effect = [(homepage, None), (schedule, None)]
-        live_homepage = {
-            "id": 90, "teams": ["X", "Y"], "title": "X vs Y",
-            "status": "live", "match_format": "T20",
-            "start_time": "2026-12-20T08:00:00+00:00",
-        }
-        started = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
-        test_live = {
-            "id": 201, "teams": ["South Africa", "England"],
-            "title": "South Africa vs England, 1st Test", "status": "upcoming",
-            "match_format": "TEST", "start_time": started,
-        }
-        test_done = {
-            "id": 202, "teams": ["Australia", "New Zealand"],
-            "title": "Australia vs New Zealand, 2nd Test", "status": "upcoming",
-            "match_format": "TEST", "start_time": started,
-        }
-        test_unknown = {
-            "id": 203, "teams": ["India", "Sri Lanka"],
-            "title": "India vs Sri Lanka, Test", "status": "upcoming",
-            "match_format": "TEST", "start_time": started,
-        }
-        first_class_live = {
-            "id": 204, "teams": ["A", "B"], "title": "A vs B, First Class", "status": "upcoming",
-            "match_format": "FIRST_CLASS", "start_time": started,
-        }
-        extract_live_matches.side_effect = [[live_homepage], [test_live, test_done, test_unknown, first_class_live]]
+        fetch_page.return_value = (object(), None)
+        extract_live_matches.return_value = [
+            {"id": 90, "teams": ["X", "Y"], "title": "X vs Y, T20I",
+             "status": "live", "match_format": "T20", "start_time": None},
+            {"id": 201, "teams": ["South Africa", "England"],
+             "title": "South Africa vs England, 1st Test", "status": "live",
+             "match_format": "TEST", "start_time": None},
+            {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
+             "status": "live", "match_format": "FIRST_CLASS", "start_time": None},
+        ]
 
-        def detail(match_id):
-            if match_id == 201:
-                return object(), {
-                    "title": test_live["title"], "teams": test_live["teams"],
-                    "status": "Day 2: South Africa batting",
-                    "scorecard_available": True, "current_score": {"runs": 100},
-                }, None
-            if match_id == 202:
-                return object(), {"title": test_done["title"], "status": "Match drawn"}, None
-            if match_id == 204:
-                return object(), {"title": first_class_live["title"], "teams": first_class_live["teams"],
-                                  "status": "Day 3", "scorecard_available": True}, None
-            return object(), {"title": test_unknown["title"], "status": "Unknown"}, None
-
-        fetch_match_metadata.side_effect = detail
         response = self.client.get("/live-matches")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 204})
-        test_row = next(row for row in payload["matches"] if row["id"] == 201)
-        self.assertEqual(test_row["status"], "Live")
-        self.assertEqual(test_row["match_format"], "TEST")
-        self.assertNotIn(202, {row["id"] for row in payload["matches"]})
-        self.assertNotIn(203, {row["id"] for row in payload["matches"]})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90})
+        fetch_match_metadata.assert_not_called()
+        self.assertEqual(fetch_page.call_count, 1)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Thread
@@ -47,8 +48,7 @@ def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
     soup, score, error = _original_fetch_match_detail(
         match_id, *args, on_score=on_score, **kwargs
     )
-    # Match-centre detail is also fetched while reconciling scheduled Test
-    # fixtures. Do not run expensive live-data recovery for previews or results.
+    # Do not run expensive live-data recovery for previews or results.
     fixture = _latest_fixtures.get(str(match_id)) or {}
     if not is_confirmed_live_match(score or {}, fixture):
         return soup, score, error
@@ -60,6 +60,69 @@ def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
     return soup, recovered or score, error
 
 
+def _has_live_score_evidence(score):
+    """Reject live-status-only snapshots with no actual innings score."""
+    def has_pair(value):
+        if not isinstance(value, dict):
+            return False
+        runs = value.get("runs", value.get("total_runs"))
+        wickets = value.get("wickets", value.get("total_wickets"))
+        try:
+            return int(runs) >= 0 and int(wickets) >= 0
+        except (TypeError, ValueError):
+            return False
+
+    if has_pair(score):
+        return True
+    current = score.get("current_score")
+    if has_pair(current):
+        return True
+    score_pattern = re.compile(r"\b\d{1,4}\s*[/\-]\s*\d{1,2}\b")
+    if isinstance(current, str) and score_pattern.search(current):
+        return True
+    if isinstance(current, dict):
+        for field in ("score", "text", "display", "score_text"):
+            value = current.get(field)
+            if isinstance(value, str) and score_pattern.search(value):
+                return True
+    for field in ("score_text", "score", "display_score"):
+        value = score.get(field)
+        if isinstance(value, str) and score_pattern.search(value):
+            return True
+    innings = score.get("innings_scores") or score.get("innings") or []
+    return isinstance(innings, list) and any(has_pair(item) for item in innings)
+
+
+def _live_score_digest(match_id, score):
+    """Fingerprint only score-bearing fields, not recovery/scorecard metadata."""
+    fields = (
+        "status", "runs", "total_runs", "wickets", "total_wickets", "overs",
+        "overs_completed", "legal_balls", "run_rate", "target", "current_innings",
+        "batting_team", "bowling_team", "score_text",
+    )
+    state = {field: score.get(field) for field in fields if score.get(field) is not None}
+    current = score.get("current_score")
+    if isinstance(current, dict):
+        state["current_score"] = {
+            field: current.get(field) for field in ("runs", "wickets", "overs", "score", "text")
+            if current.get(field) is not None
+        }
+    elif isinstance(current, str):
+        state["current_score"] = current
+    innings = score.get("innings_scores") or score.get("innings") or []
+    if isinstance(innings, list) and innings:
+        last = innings[-1]
+        if isinstance(last, dict):
+            state["current_innings_score"] = {
+                field: last.get(field) for field in ("innings_number", "runs", "wickets", "overs", "batting_team")
+                if last.get(field) is not None
+            }
+    return hashlib.sha256(json.dumps(
+        {"match_id": str(match_id), "score": state}, sort_keys=True,
+        separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")).hexdigest()
+
+
 def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live_score"):
     payload = {"match_id": str(match_id), "event_type": event_type, "fixture": fixture, "score": score}
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -68,9 +131,9 @@ def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live
     if event_type == "scorecard":
         fields = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details", "scorecard_available", "scorecard_status")
         digest_source = json.dumps({field: score.get(field) for field in fields}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        digest = hashlib.sha256(digest_source).hexdigest()
     else:
-        digest_source = body
-    digest = hashlib.sha256(digest_source).hexdigest()
+        digest = _live_score_digest(match_id, score)
     timestamp = str(int(time.time()))
     signed = (timestamp + "." + encoded_payload).encode("ascii")
     signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
@@ -220,6 +283,9 @@ def _webhook_delivery_loop():
 def _queue_live_score_payload(match_id, score):
     """Queue compact live score first, then the lower-priority detailed scorecard."""
     if not isinstance(score, dict):
+        return False
+    if not _has_live_score_evidence(score):
+        logger.info("Skipping score webhook without innings score match_id=%s", match_id)
         return False
     fixture = _latest_fixtures.get(str(match_id)) or {
         "id": str(match_id), "title": score.get("title"), "teams": score.get("teams") or [],
