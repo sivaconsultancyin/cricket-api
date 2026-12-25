@@ -72,6 +72,28 @@ class WebhookPriorityTests(unittest.TestCase):
         self.assertEqual(wsgi._pending_webhooks["retry-match:live_score"]["attempts"], 0)
         self.assertNotIn("retry-match:live_score", wsgi._abandoned_webhook_hashes)
 
+    def test_scoreless_live_snapshot_does_not_enqueue_webhook(self):
+        score = {"status": "Live", "scorecard_available": True,
+                 "scorecard_status": "unavailable", "current_score": None}
+        self.assertFalse(wsgi._queue_live_score_payload("empty-match", score))
+        self.assertNotIn("empty-match:live_score", wsgi._pending_webhooks)
+        self.assertNotIn("empty-match:scorecard", wsgi._pending_webhooks)
+
+    @patch.object(wsgi.requests, "post", return_value=_Response())
+    def test_scorecard_metadata_changes_do_not_duplicate_same_live_score(self, post):
+        score = {"status": "Live", "runs": 100, "wickets": 2, "overs": "12.3"}
+        self.assertTrue(wsgi._queue_live_score_payload("stable-match", score))
+        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
+        first_digest = wsgi._last_pushed_hashes["stable-match:live_score"]
+
+        enriched = dict(score, scorecard_available=True, scorecard_status="available",
+                        updated_at="2026-12-25T19:24:20Z")
+        self.assertTrue(wsgi._queue_live_score_payload("stable-match", enriched))
+        self.assertEqual(wsgi._last_pushed_hashes["stable-match:live_score"], first_digest)
+        self.assertNotIn("stable-match:live_score", wsgi._pending_webhooks)
+        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 0)
+        self.assertEqual(post.call_count, 1)
+
     @patch.object(wsgi.requests, "post", return_value=_Response())
     def test_live_score_is_delivered_before_scorecard(self, post):
         score = {
