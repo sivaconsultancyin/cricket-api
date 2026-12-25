@@ -77,11 +77,18 @@ def _has_live_score_evidence(score):
     current = score.get("current_score")
     if has_pair(current):
         return True
-    if isinstance(current, str) and re.search(r"\b\d{1,4}\s*[/\-]\s*\d{1,2}\b", current):
+    score_pattern = re.compile(r"\b\d{1,4}\s*[/\-]\s*\d{1,2}\b")
+    if isinstance(current, str) and score_pattern.search(current):
         return True
-    score_text = score.get("score_text")
-    if isinstance(score_text, str) and re.search(r"\b\d{1,4}\s*[/\-]\s*\d{1,2}\b", score_text):
-        return True
+    if isinstance(current, dict):
+        for field in ("score", "text", "display", "score_text"):
+            value = current.get(field)
+            if isinstance(value, str) and score_pattern.search(value):
+                return True
+    for field in ("score_text", "score", "display_score"):
+        value = score.get(field)
+        if isinstance(value, str) and score_pattern.search(value):
+            return True
     innings = score.get("innings_scores") or score.get("innings") or []
     return isinstance(innings, list) and any(has_pair(item) for item in innings)
 
