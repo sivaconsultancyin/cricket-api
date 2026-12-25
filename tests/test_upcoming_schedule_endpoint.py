@@ -74,7 +74,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
-        started = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        started = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
         extract_live_matches.return_value = [
             {"id": 201, "teams": ["South Africa", "England"], "title": "South Africa vs England, 1st Test",
              "status": "upcoming", "match_format": "TEST", "start_time": started},
