@@ -72,6 +72,11 @@ class WebhookPriorityTests(unittest.TestCase):
         self.assertEqual(wsgi._pending_webhooks["retry-match:live_score"]["attempts"], 0)
         self.assertNotIn("retry-match:live_score", wsgi._abandoned_webhook_hashes)
 
+    def test_nested_score_text_counts_as_live_score_evidence(self):
+        score = {"status": "Live", "current_score": {"score": "123/4", "overs": "16.2"}}
+        self.assertTrue(wsgi._queue_live_score_payload("nested-score-match", score))
+        self.assertIn("nested-score-match:live_score", wsgi._pending_webhooks)
+
     def test_scoreless_live_snapshot_does_not_enqueue_webhook(self):
         score = {"status": "Live", "scorecard_available": True,
                  "scorecard_status": "unavailable", "current_score": None}
