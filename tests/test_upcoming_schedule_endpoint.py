@@ -64,13 +64,13 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual([row["id"] for row in payload["matches"]], [10])
-        self.assertEqual(payload["pagination"]["total"], 1)
+        self.assertEqual(payload["matches"], [])
+        self.assertEqual(payload["pagination"]["total"], 0)
 
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_past_test_matches_are_checked_against_match_centre_not_date_only(
+    def test_test_and_first_class_fixtures_are_filtered_before_metadata_enrichment(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -85,20 +85,11 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
         ]
-        fetch_match_metadata.side_effect = [
-            (object(), {"status": "Day 2: South Africa batting", "scorecard_available": True,
-                        "current_score": {"runs": 100}}, None),
-            (object(), {"status": "Match drawn", "scorecard_available": False}, None),
-            (None, None, "timeout"),
-            (object(), {"status": "Day 3", "scorecard_available": True}, None),
-        ]
-
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # Past Test/first-class fixtures remain excluded by the normal date
-        # validation, while future Test fixtures are eligible for Upcoming.
+        # All Test and first-class fixtures are rejected before metadata lookups.
         self.assertEqual(payload["matches"], [])
         fetch_match_metadata.assert_not_called()
 
