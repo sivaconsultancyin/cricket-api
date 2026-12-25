@@ -704,7 +704,7 @@ def is_test_match(title, metadata=None):
                 parts.append(str(value))
     text = " ".join(parts)
     return bool(re.search(
-        r"\b(?:only\s+)?(?:unofficial\s+)?test\b|\bfirst[- ]class\b|\bfour[- ]day\b",
+        r"\b(?:only\s+)?(?:unofficial\s+)?test\b|\bfirst[- _]class\b|\bfour[- _]day\b",
         text,
         flags=re.I
     ))
