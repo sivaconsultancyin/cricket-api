@@ -30,6 +30,7 @@ class LiveScorePriorityTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "BIGDADDY_WEBHOOK_URL": "https://example.invalid/webhook",
             "BIGDADDY_WEBHOOK_SECRET": "test-secret",
+            "BIGDADDY_WEBHOOK_ENABLED": "1",
         }), patch.object(wsgi, "_fetch_with_cricbuzz_recovery", return_value=(object(), score, None)), \
              patch.object(wsgi, "is_confirmed_live_match", return_value=True), \
              patch.object(wsgi, "_deliver_pending_webhook") as deliver:
@@ -87,6 +88,7 @@ class LiveScorePriorityTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "BIGDADDY_WEBHOOK_URL": "https://example.invalid/webhook",
             "BIGDADDY_WEBHOOK_SECRET": "test-secret",
+            "BIGDADDY_WEBHOOK_ENABLED": "1",
         }), patch.object(wsgi, "_original_fetch_match_detail", side_effect=provider_fetch), patch.object(
             wsgi, "is_confirmed_live_match", return_value=True
         ), patch.object(wsgi, "recover_match_data", side_effect=inspect_early_then_recover):
