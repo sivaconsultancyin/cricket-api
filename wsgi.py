@@ -426,7 +426,10 @@ def _push_score_when_changed(match_id, *args, **kwargs):
 # Only the dedicated worker may send provider webhooks. The web service
 # still performs Cricbuzz recovery for on-demand API reads, but must not
 # create a second webhook stream when CRICKET_BACKGROUND_WORKER=0.
-BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", "1").strip().lower() in {
+# GitHub test runners must not spawn daemon pollers while the interpreter exits.
+# Production keeps the legacy default; Termux explicitly enables the worker in run.sh.
+_worker_default = "0" if os.environ.get("GITHUB_ACTIONS", "").lower() == "true" else "1"
+BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", _worker_default).strip().lower() in {
     "1", "true", "yes", "on"
 }
 cricket_main.fetch_match_detail = (
