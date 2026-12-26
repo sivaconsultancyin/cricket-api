@@ -50,7 +50,7 @@ def initialize_database():
     connection = _connect()
     try:
         cursor = connection.cursor()
-        cursor.execute("""
+        schema_sql = """
         CREATE TABLE IF NOT EXISTS cricket_matches (
           match_id TEXT PRIMARY KEY,
           tournament TEXT,
@@ -136,7 +136,10 @@ def initialize_database():
           checkpoint_value JSONB NOT NULL,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
-        """)
+        """
+        for statement in schema_sql.split(";"):
+            if statement.strip():
+                cursor.execute(statement)
         connection.commit()
         logger.info("Local PostgreSQL schema ready")
         return True
