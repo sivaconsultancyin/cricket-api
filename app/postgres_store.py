@@ -248,7 +248,7 @@ def save_fixtures(fixtures):
         connection.close()
 
 def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_digest=None,
-                              live_envelope=None, scorecard_envelope=None):
+                              live_envelope=None, scorecard_envelope=None, enqueue_webhook=True):
     """Persist score history and webhook events atomically; duplicate polls are idempotent."""
     if not database_configured():
         return {"persisted": False, "sequence": 0, "queued": 0}
@@ -297,7 +297,7 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
                      "sequence":sequence,"fixture":fixture or {},"score":score}
             encoded=base64.b64encode(_json(payload).encode("utf-8")).decode("ascii")
             return _json({"payload":encoded})
-        if changed:
+        if changed and enqueue_webhook:
             event_sequence+=1
             event_id=str(uuid.uuid4())
             cursor.execute("""
@@ -307,7 +307,10 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
             queued+=1
         card_fields=("batting","bowling","innings","innings_scores","extras","extras_detail","fall_of_wickets","scorecard","scorecard_details")
         has_card=any(score.get(field) not in (None,"",[],{}) for field in card_fields)
-        card_changed=bool(has_card and scorecard_digest and previous_card_hash!=scorecard_digest)
+        card_changed=bool(enqueue_webhook and has_card and scorecard_digest and previous_card_hash!=scorecard_digest)
+        if has_card and not enqueue_webhook and scorecard_digest and previous_card_hash!=scorecard_digest:
+            cursor.execute("UPDATE cricket_matches SET last_scorecard_hash=%s WHERE match_id=%s",
+                           (scorecard_digest,match_id))
         if card_changed:
             event_sequence+=1
             event_id=str(uuid.uuid4())
