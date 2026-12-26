@@ -73,6 +73,8 @@ def initialize_database():
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_scorecard_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_fixture_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS event_sequence BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_webhook_score_hash TEXT;
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_webhook_scorecard_hash TEXT;
         CREATE TABLE IF NOT EXISTS cricket_teams (
           team_name TEXT PRIMARY KEY,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -256,7 +258,7 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
     connection = _connect()
     try:
         cursor = connection.cursor()
-        cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
+        cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence,last_webhook_score_hash,last_webhook_scorecard_hash FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
         current=cursor.fetchone()
         if not current:
             teams=(fixture or {}).get("teams") or []
@@ -271,7 +273,7 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
                  (fixture or {}).get("venue"),_json(fixture)))
             cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
             current=cursor.fetchone()
-        score_sequence,previous_hash,previous_card_hash,event_sequence=current
+        score_sequence,previous_hash,previous_card_hash,event_sequence,previous_webhook_hash,previous_webhook_card_hash=current
         score_sequence=int(score_sequence or 0)
         event_sequence=int(event_sequence or 0)
         changed=previous_hash!=live_digest
@@ -297,7 +299,8 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
                      "sequence":sequence,"fixture":fixture or {},"score":score}
             encoded=base64.b64encode(_json(payload).encode("utf-8")).decode("ascii")
             return _json({"payload":encoded})
-        if changed and enqueue_webhook:
+        queue_live = bool(enqueue_webhook and previous_webhook_hash != live_digest)
+        if queue_live:
             event_sequence+=1
             event_id=str(uuid.uuid4())
             cursor.execute("""
@@ -305,9 +308,10 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
               VALUES(%s,%s,%s,'live_score',%s,%s)
             """,(event_id,match_id,event_sequence,live_digest,live_envelope or make_envelope("live_score",event_id,event_sequence)))
             queued+=1
+            cursor.execute("UPDATE cricket_matches SET last_webhook_score_hash=%s WHERE match_id=%s",(live_digest,match_id))
         card_fields=("batting","bowling","innings","innings_scores","extras","extras_detail","fall_of_wickets","scorecard","scorecard_details")
         has_card=any(score.get(field) not in (None,"",[],{}) for field in card_fields)
-        card_changed=bool(enqueue_webhook and has_card and scorecard_digest and previous_card_hash!=scorecard_digest)
+        card_changed=bool(enqueue_webhook and has_card and scorecard_digest and previous_webhook_card_hash!=scorecard_digest)
         if has_card and not enqueue_webhook and scorecard_digest and previous_card_hash!=scorecard_digest:
             cursor.execute("UPDATE cricket_matches SET last_scorecard_hash=%s WHERE match_id=%s",
                            (scorecard_digest,match_id))
@@ -320,9 +324,9 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
             """,(event_id,match_id,event_sequence,scorecard_digest,live_digest,
                  scorecard_envelope or make_envelope("scorecard",event_id,event_sequence)))
             queued+=1
-            cursor.execute("UPDATE cricket_matches SET last_scorecard_hash=%s,event_sequence=%s WHERE match_id=%s",
-                           (scorecard_digest,event_sequence,match_id))
-        elif changed:
+            cursor.execute("UPDATE cricket_matches SET last_scorecard_hash=%s,last_webhook_scorecard_hash=%s,event_sequence=%s WHERE match_id=%s",
+                           (scorecard_digest,scorecard_digest,event_sequence,match_id))
+        elif event_sequence != int(current[3] or 0):
             cursor.execute("UPDATE cricket_matches SET event_sequence=%s WHERE match_id=%s",(event_sequence,match_id))
         connection.commit()
         return {"persisted":changed,"sequence":score_sequence,"queued":queued}
