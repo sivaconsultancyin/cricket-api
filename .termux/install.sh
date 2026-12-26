@@ -11,7 +11,7 @@ fi
 cd "$HOME/cricket-api"
 python -m pip install -r requirements.txt
 if [ ! -d "$PREFIX/var/lib/postgresql" ]; then
-  initdb "$PREFIX/var/lib/postgresql"
+  initdb --auth-local=trust --auth-host=trust "$PREFIX/var/lib/postgresql"
 fi
 if ! pg_ctl -D "$PREFIX/var/lib/postgresql" status >/dev/null 2>&1; then
   mkdir -p "$PREFIX/var/log"
