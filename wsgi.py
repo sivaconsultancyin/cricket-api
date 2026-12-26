@@ -350,7 +350,12 @@ def _queue_live_score_payload(match_id, score):
         "start_time": score.get("start_time"),
     }
     terminal_status = str(score.get("status") or "").strip().casefold()
-    is_final = bool(re.search(r"\b(won|drawn|abandoned|no\s+result|match\s+over|completed|result)\b", terminal_status))
+    terminal_text = " ".join((terminal_status, str(score.get("result") or ""),
+                              str(score.get("match_result") or ""))).casefold()
+    is_final = bool(re.search(r"\b(won|drawn|abandoned|no\s+result|match\s+over|completed|result)\b", terminal_text))
+    if is_final and terminal_status not in ("completed", "finished", "result", "abandoned", "cancelled", "no_result"):
+        score = dict(score)
+        score["status"] = "COMPLETED"
     if not is_confirmed_live_match(score, fixture) and not is_final:
         return False
     secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()

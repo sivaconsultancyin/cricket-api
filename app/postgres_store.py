@@ -422,3 +422,30 @@ def get_storage_status():
         return {"configured": True, "connected": True, "pending_webhooks": int(pending)}
     finally:
         connection.close()
+
+
+def get_matches_needing_final_check(limit=3):
+    """Return stale local LIVE matches so the phone can capture a final result after the live feed drops them."""
+    if not database_configured():
+        return []
+    connection = _connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("""
+          SELECT match_id,fixture FROM cricket_matches
+          WHERE UPPER(COALESCE(status,'')) IN ('LIVE','IN_PROGRESS','INNINGS_BREAK','UNKNOWN')
+            AND match_date <= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+            AND updated_at < NOW()-INTERVAL '3 minutes'
+          ORDER BY updated_at ASC
+          LIMIT %s
+        """, (max(1, min(10, int(limit))),))
+        rows = cursor.fetchall()
+        result = []
+        for match_id, fixture in rows:
+            if isinstance(fixture, str):
+                try: fixture = json.loads(fixture)
+                except Exception: fixture = {}
+            result.append({"match_id":str(match_id),"fixture":fixture if isinstance(fixture,dict) else {}})
+        return result
+    finally:
+        connection.close()
