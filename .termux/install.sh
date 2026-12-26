@@ -19,7 +19,10 @@ if ! pg_ctl -D "$PREFIX/var/lib/postgresql" status >/dev/null 2>&1; then
   pg_ctl -D "$PREFIX/var/lib/postgresql" -l "$PREFIX/var/log/cricket-postgres.log" start
   started_postgres=1
 fi
-createdb cricket_api 2>/dev/null || true
+# Create the application database only when it is absent; surface real failures.
+if ! psql -d postgres -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM pg_database WHERE datname='cricket_api'" | grep -q 1; then
+  createdb cricket_api
+fi
 # Do not stop a PostgreSQL server that was already running before installation.
 if [ "$started_postgres" -eq 1 ]; then
   pg_ctl -D "$PREFIX/var/lib/postgresql" stop
