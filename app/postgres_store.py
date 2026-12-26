@@ -165,7 +165,12 @@ def save_fixtures(fixtures):
     saved = 0
     try:
         cursor = connection.cursor()
-        for fixture in rows:
+        for source_fixture in rows:
+            fixture = dict(source_fixture)
+            status_text = str(fixture.get("status") or "").strip().casefold()
+            if not fixture.get("match_date") and status_text in ("live", "in progress", "innings break"):
+                india_tz = timezone(timedelta(hours=5, minutes=30))
+                fixture["match_date"] = datetime.now(india_tz).date().isoformat()
             match_id = str(fixture.get("id") or fixture.get("match_id") or "").strip()
             teams = fixture.get("teams") or []
             if not match_id:
@@ -194,7 +199,11 @@ def save_fixtures(fixtures):
                   fixture.get("match_format") or fixture.get("format"),team_a,team_b,
                   fixture.get("venue"),_json(fixture),fixture_hash))
             event_sequence = int(previous[1] or 0) if previous else 0
-            if not previous or previous[0] != fixture_hash:
+            publishable_fixture = bool(
+                fixture.get("match_date") and team_a and team_b
+                and (fixture.get("match_format") or fixture.get("format"))
+            )
+            if (not previous or previous[0] != fixture_hash) and publishable_fixture:
                 event_sequence += 1
                 event_id = str(uuid.uuid4())
                 payload = {"match_id":match_id,"event_type":"fixture","event_id":event_id,
@@ -207,6 +216,9 @@ def save_fixtures(fixtures):
                 """,(event_id,match_id,event_sequence,fixture_hash,envelope))
                 cursor.execute("UPDATE cricket_matches SET last_fixture_hash=%s,event_sequence=%s WHERE match_id=%s",
                                (fixture_hash,event_sequence,match_id))
+            elif not previous or previous[0] != fixture_hash:
+                cursor.execute("UPDATE cricket_matches SET last_fixture_hash=%s WHERE match_id=%s",
+                               (fixture_hash,match_id))
             for team in (team_a,team_b):
                 if team:
                     cursor.execute("INSERT INTO cricket_teams(team_name) VALUES(%s) ON CONFLICT(team_name) DO UPDATE SET updated_at=NOW()",(str(team),))
