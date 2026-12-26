@@ -34,10 +34,8 @@ def _capture_live_fixtures(soup, *args, **kwargs):
     matches = _original_extract_live_matches(soup, *args, **kwargs)
     if postgres_store.database_configured():
         try:
-            eligible = [row for row in matches
-                        if not cricket_main._is_softball_match(row)
-                        and not cricket_main.is_test_match(row.get("title"), row)]
-            postgres_store.save_fixtures(eligible)
+            # Persist all provider-listed categories, including Test, first-class, and softball.
+            postgres_store.save_fixtures(matches)
         except Exception:
             logger.exception("Could not persist discovered cricket fixtures")
     if not kwargs.get("schedule_mode", False):
