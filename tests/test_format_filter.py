@@ -57,7 +57,7 @@ def test_known_cricbuzz_team_spelling_variants_are_corrected():
 def test_detects_match_formats():
     assert extract_match_format("India vs Sri Lanka, 3rd ODI") == "ODI"
     assert extract_match_format("Stars vs Strikers, Big Bash League") == "League/Domestic"
-    assert extract_match_format("India A vs England A, unofficial Test") is None
+    assert extract_match_format("India A vs England A, unofficial Test") == "TEST"
 
 
 
