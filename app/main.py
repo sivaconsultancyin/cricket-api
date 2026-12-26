@@ -708,12 +708,7 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Reject unrelated sports and every Test/first-class fixture before
-        # enrichment. Test matches are outside this cricket feed entirely.
-        softball_count = sum(1 for item in matches if _is_softball_match(item))
-        test_count = sum(1 for item in matches if is_test_match(item.get("title"), item))
-        matches = [item for item in matches
-                   if not _is_softball_match(item) and not is_test_match(item.get("title"), item)]
+        # Keep every provider-listed match, including Test, first-class, and softball.
         matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
@@ -722,16 +717,8 @@ def create_app():
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
-        if softball_count:
-            logger.info("Filtered %s softball entries from live feed", softball_count)
-        if test_count:
-            logger.info("Filtered %s Test/first-class entries from live feed", test_count)
-
         clean_matches = []
         for m in by_id.values():
-            # Final guard: never expose a softball event through the live feed.
-            if _is_softball_match(m):
-                continue
             # Only return matches explicitly identified as currently in play.
             if str(m.get('status', '')).strip().lower() != 'live':
                 continue
@@ -797,17 +784,13 @@ def create_app():
             r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
             re.IGNORECASE
         )
-        softball_count = sum(1 for match in matches if _is_softball_match(match))
-        test_count = sum(1 for match in matches if is_test_match(match.get("title"), match))
-        matches = [match for match in matches
-                   if not _is_softball_match(match) and not is_test_match(match.get("title"), match)]
         scheduled = []
         rejected = {
             "not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0,
-            "result_title": 0, "softball": softball_count, "test": test_count,
+            "result_title": 0,
         }
 
-        # Enrich only cricket fixtures; skip unrelated sports before provider lookups.
+        # Enrich fixtures from every listed match format and sport category.
         matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
