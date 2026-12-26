@@ -50,6 +50,31 @@ def _capture_live_fixtures(soup, *args, **kwargs):
 
 _original_extract_live_matches = cricket_main.extract_live_matches
 cricket_main.extract_live_matches = _capture_live_fixtures
+
+# Homepage and schedule discovery are complementary providers. A homepage
+# refresh with zero matches must not erase LIVE IDs found on the all-series
+# schedule page (and vice versa).
+_original_set_live_match_ids = cricket_main.set_live_match_ids
+_homepage_live_match_ids = set()
+_schedule_live_match_ids = set()
+_discovery_ids_lock = Lock()
+
+
+def _set_live_match_ids_with_schedule(match_ids):
+    normalized = set()
+    for match_id in match_ids or []:
+        try:
+            normalized.add(int(match_id))
+        except (TypeError, ValueError):
+            continue
+    with _discovery_ids_lock:
+        _homepage_live_match_ids.clear()
+        _homepage_live_match_ids.update(normalized)
+        combined = _homepage_live_match_ids | _schedule_live_match_ids
+    _original_set_live_match_ids(sorted(combined))
+
+
+cricket_main.set_live_match_ids = _set_live_match_ids_with_schedule
 _original_schedule_snapshot = cricket_main.get_schedule_snapshot
 
 def _schedule_snapshot_with_postgres():
@@ -75,10 +100,17 @@ def _schedule_snapshot_with_postgres():
             match_id = str(fixture.get("id") or fixture.get("match_id") or "")
             if match_id:
                 _latest_fixtures[match_id] = fixture
-        cricket_main.set_live_match_ids([
-            fixture.get("id") or fixture.get("match_id")
-            for fixture in live_fixtures
-        ])
+        schedule_ids = set()
+        for fixture in live_fixtures:
+            try:
+                schedule_ids.add(int(fixture.get("id") or fixture.get("match_id")))
+            except (TypeError, ValueError):
+                continue
+        with _discovery_ids_lock:
+            _schedule_live_match_ids.clear()
+            _schedule_live_match_ids.update(schedule_ids)
+            combined_ids = _homepage_live_match_ids | _schedule_live_match_ids
+        _original_set_live_match_ids(sorted(combined_ids))
         if live_fixtures:
             logger.info(
                 "Schedule discovery published %s live match IDs to score poller: %s",
