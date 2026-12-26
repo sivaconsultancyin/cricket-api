@@ -186,7 +186,7 @@ def save_fixtures(fixtures):
               VALUES(%s,%s,%s,NULLIF(%s,'')::date,%s,%s,%s,%s,%s::jsonb,%s)
               ON CONFLICT(match_id) DO UPDATE SET
                 tournament=COALESCE(EXCLUDED.tournament,cricket_matches.tournament),
-                status=CASE WHEN cricket_matches.status IN ('COMPLETED','CANCELLED','ABANDONED')
+                status=CASE WHEN UPPER(COALESCE(cricket_matches.status,'')) IN ('COMPLETED','FINISHED','RESULT','CANCELLED','ABANDONED','NO_RESULT')
                             THEN cricket_matches.status ELSE COALESCE(EXCLUDED.status,cricket_matches.status) END,
                 match_date=COALESCE(EXCLUDED.match_date,cricket_matches.match_date),
                 format=COALESCE(EXCLUDED.format,cricket_matches.format),
