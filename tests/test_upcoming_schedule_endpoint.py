@@ -84,7 +84,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "status": "upcoming", "match_format": "TEST", "start_time": started},
             {"id": 204, "teams": ["Auckland", "Bengal"], "title": "Auckland vs Bengal, First Class",
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
-            {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B Softball",
+            {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B, Softball",
              "status": "upcoming", "match_format": "SOFTBALL", "start_time": started},
         ]
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
