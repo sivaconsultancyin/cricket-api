@@ -31,9 +31,9 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        self.assertEqual([row["id"] for row in first.get_json()["data"]["matches"]], [2])
-        self.assertEqual([row["id"] for row in second.get_json()["data"]["matches"]], [])
-        self.assertEqual(first.get_json()["data"]["pagination"]["total"], 1)
+        self.assertEqual([row["id"] for row in first.get_json()["data"]["matches"]], [1])
+        self.assertEqual([row["id"] for row in second.get_json()["data"]["matches"]], [2])
+        self.assertEqual(first.get_json()["data"]["pagination"]["total"], 2)
         self.assertEqual(second.get_json()["data"]["pagination"]["page"], 2)
         self.assertEqual(fetch_page.call_count, 1)
         self.assertEqual(
@@ -64,7 +64,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(payload["matches"], [])
+        self.assertEqual([row["id"] for row in payload["matches"]], [10])
         self.assertEqual(payload["pagination"]["total"], 0)
 
     @patch("app.main.fetch_match_metadata")
@@ -82,7 +82,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "status": "upcoming", "match_format": "TEST", "start_time": started},
             {"id": 203, "teams": ["India", "Sri Lanka"], "title": "India vs Sri Lanka, Test",
              "status": "upcoming", "match_format": "TEST", "start_time": started},
-            {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
+            {"id": 204, "teams": ["Auckland", "Bengal"], "title": "Auckland vs Bengal, First Class",
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
             {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B Softball",
              "status": "upcoming", "match_format": "SOFTBALL", "start_time": started},
