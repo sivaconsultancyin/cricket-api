@@ -345,6 +345,11 @@ def claim_due_events(limit=3, now=None):
               WHERE live.match_id=o.match_id AND live.event_type='live_score'
                 AND live.digest=o.requires_live_digest AND live.status='DELIVERED'
             ))
+            AND NOT EXISTS (
+              SELECT 1 FROM cricket_webhook_outbox prior
+              WHERE prior.match_id=o.match_id AND prior.sequence<o.sequence
+                AND prior.status<>'DELIVERED'
+            )
             ORDER BY CASE o.event_type WHEN 'fixture' THEN 0 WHEN 'live_score' THEN 1 ELSE 2 END,
                      o.next_attempt_at,o.created_at
             LIMIT %s FOR UPDATE SKIP LOCKED
