@@ -13,12 +13,17 @@ python -m pip install -r requirements.txt
 if [ ! -d "$PREFIX/var/lib/postgresql" ]; then
   initdb --auth-local=trust --auth-host=trust "$PREFIX/var/lib/postgresql"
 fi
+started_postgres=0
 if ! pg_ctl -D "$PREFIX/var/lib/postgresql" status >/dev/null 2>&1; then
   mkdir -p "$PREFIX/var/log"
   pg_ctl -D "$PREFIX/var/lib/postgresql" -l "$PREFIX/var/log/cricket-postgres.log" start
+  started_postgres=1
 fi
 createdb cricket_api 2>/dev/null || true
-pg_ctl -D "$PREFIX/var/lib/postgresql" stop
+# Do not stop a PostgreSQL server that was already running before installation.
+if [ "$started_postgres" -eq 1 ]; then
+  pg_ctl -D "$PREFIX/var/lib/postgresql" stop
+fi
 mkdir -p "$HOME/.config/cricket-api"
 if [ ! -f "$HOME/.config/cricket-api/.env" ]; then
   cp .termux/.env.example "$HOME/.config/cricket-api/.env"
