@@ -77,6 +77,10 @@ def test_format_detection_does_not_leak_neighbouring_test_badges():
     assert extract_match_format(
         "Australia vs New Zealand, 3rd Test",
     ) == "TEST"
+    assert extract_match_format(
+        "Regional Softball League",
+        {"sport": "Softball"},
+    ) == "SOFTBALL"
 
 
 def test_excludes_softball_but_keeps_womens_cricket():
