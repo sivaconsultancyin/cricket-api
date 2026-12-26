@@ -156,12 +156,24 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     chunk_size = max(1, int(batch_size))
     for offset in range(0, len(candidates), chunk_size):
         chunk = candidates[offset:offset + chunk_size]
-        with ThreadPoolExecutor(max_workers=min(3, len(chunk))) as executor:
-            futures = [executor.submit(enrich, candidate) for candidate in chunk]
-            for future in as_completed(futures):
-                match_id, teams, detail = future.result()
-                if teams:
-                    enriched[match_id] = (teams, detail)
+        try:
+            with ThreadPoolExecutor(max_workers=min(3, len(chunk))) as executor:
+                futures = [executor.submit(enrich, candidate) for candidate in chunk]
+                for future in as_completed(futures):
+                    match_id, teams, detail = future.result()
+                    if teams:
+                        enriched[match_id] = (teams, detail)
+        except RuntimeError as exc:
+            # During interpreter shutdown a daemonized poller may still be
+            # finishing a request after ThreadPoolExecutor has been closed.
+            # Metadata verification is best-effort; never fail the match feed.
+            if "cannot schedule new futures after" not in str(exc):
+                raise
+            logger.warning(
+                "Skipping remaining team metadata enrichment during shutdown: %s",
+                exc,
+            )
+            break
 
     for match_id, match in candidates:
         resolved = enriched.get(match_id)
