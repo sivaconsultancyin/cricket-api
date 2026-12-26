@@ -61,6 +61,24 @@ def test_detects_match_formats():
 
 
 
+def test_format_detection_does_not_leak_neighbouring_test_badges():
+    assert extract_match_format(
+        "Thailand vs Uzbekistan, 3rd T20I",
+        {"matchFormat": "TEST"},
+    ) == "T20I"
+    assert extract_match_format(
+        "BRH vs ADS, 15th Match",
+        {"seriesName": "Big Bash League"},
+    ) == "League/Domestic"
+    assert extract_match_format(
+        "NWEST vs DOL, 28th Match",
+        {"matchFormat": "FIRST_CLASS"},
+    ) == "FIRST_CLASS"
+    assert extract_match_format(
+        "Australia vs New Zealand, 3rd Test",
+    ) == "TEST"
+
+
 def test_excludes_softball_but_keeps_womens_cricket():
     assert _is_softball_match({
         "title": "India vs Australia Softball Championship",
