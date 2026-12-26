@@ -2,7 +2,7 @@
 set -euo pipefail
 pkg update -y
 pkg upgrade -y
-pkg install -y python git postgresql clang libffi openssl
+pkg install -y python git postgresql
 python -m pip install --upgrade pip
 cd "$HOME"
 if [ ! -d cricket-api ]; then
@@ -13,9 +13,15 @@ python -m pip install -r requirements.txt
 if [ ! -d "$PREFIX/var/lib/postgresql" ]; then
   initdb "$PREFIX/var/lib/postgresql"
 fi
+if ! pg_ctl -D "$PREFIX/var/lib/postgresql" status >/dev/null 2>&1; then
+  mkdir -p "$PREFIX/var/log"
+  pg_ctl -D "$PREFIX/var/lib/postgresql" -l "$PREFIX/var/log/cricket-postgres.log" start
+fi
+createdb cricket_api 2>/dev/null || true
+pg_ctl -D "$PREFIX/var/lib/postgresql" stop
 mkdir -p "$HOME/.config/cricket-api"
 if [ ! -f "$HOME/.config/cricket-api/.env" ]; then
   cp .termux/.env.example "$HOME/.config/cricket-api/.env"
   echo "Edit $HOME/.config/cricket-api/.env and set BIGDADDY_WEBHOOK_URL and BIGDADDY_WEBHOOK_SECRET."
 fi
-echo "Install complete. Edit the .env file, then run: bash .termux/run.sh"
+echo "Install complete. Run: bash .termux/run.sh"

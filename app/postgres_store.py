@@ -63,10 +63,16 @@ def initialize_database():
           fixture JSONB NOT NULL DEFAULT '{}'::jsonb,
           current_score JSONB,
           last_score_hash TEXT,
+          last_scorecard_hash TEXT,
+          last_fixture_hash TEXT,
           score_sequence BIGINT NOT NULL DEFAULT 0,
+          event_sequence BIGINT NOT NULL DEFAULT 0,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_scorecard_hash TEXT;
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_fixture_hash TEXT;
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS event_sequence BIGINT NOT NULL DEFAULT 0;
         CREATE TABLE IF NOT EXISTS cricket_teams (
           team_name TEXT PRIMARY KEY,
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -102,7 +108,7 @@ def initialize_database():
           event_id UUID PRIMARY KEY,
           match_id TEXT NOT NULL REFERENCES cricket_matches(match_id) ON DELETE CASCADE,
           sequence BIGINT NOT NULL,
-          event_type TEXT NOT NULL CHECK (event_type IN ('live_score','scorecard','match_result')),
+          event_type TEXT NOT NULL CHECK (event_type IN ('fixture','live_score','scorecard','match_result')),
           digest TEXT NOT NULL,
           requires_live_digest TEXT,
           envelope TEXT NOT NULL,
@@ -146,6 +152,7 @@ def _json(value):
 
 
 def save_fixtures(fixtures):
+    """Upsert every discovered fixture and enqueue a durable fixture event on change."""
     if not database_configured():
         return 0
     rows = [row for row in (fixtures or []) if isinstance(row, dict)]
@@ -163,9 +170,12 @@ def save_fixtures(fixtures):
             team_a = fixture.get("team_a") or fixture.get("teamA") or (teams[0] if len(teams) > 0 else None)
             team_b = fixture.get("team_b") or fixture.get("teamB") or (teams[1] if len(teams) > 1 else None)
             tournament = fixture.get("tournament") or fixture.get("series") or fixture.get("series_name")
+            fixture_hash = hashlib.sha256(_json(fixture).encode("utf-8")).hexdigest()
+            cursor.execute("SELECT last_fixture_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
+            previous = cursor.fetchone()
             cursor.execute("""
-              INSERT INTO cricket_matches(match_id,tournament,status,match_date,format,team_a,team_b,venue,fixture)
-              VALUES(%s,%s,%s,NULLIF(%s,'')::date,%s,%s,%s,%s,%s::jsonb)
+              INSERT INTO cricket_matches(match_id,tournament,status,match_date,format,team_a,team_b,venue,fixture,last_fixture_hash)
+              VALUES(%s,%s,%s,NULLIF(%s,'')::date,%s,%s,%s,%s,%s::jsonb,%s)
               ON CONFLICT(match_id) DO UPDATE SET
                 tournament=COALESCE(EXCLUDED.tournament,cricket_matches.tournament),
                 status=CASE WHEN cricket_matches.status IN ('COMPLETED','CANCELLED','ABANDONED')
@@ -177,29 +187,43 @@ def save_fixtures(fixtures):
                 venue=COALESCE(EXCLUDED.venue,cricket_matches.venue),
                 fixture=cricket_matches.fixture || EXCLUDED.fixture,
                 updated_at=NOW()
-            """, (match_id, tournament, fixture.get("status"), str(fixture.get("match_date") or ""),
-                  fixture.get("match_format") or fixture.get("format"), team_a, team_b,
-                  fixture.get("venue"), _json(fixture)))
-            for team in (team_a, team_b):
+            """, (match_id,tournament,fixture.get("status"),str(fixture.get("match_date") or ""),
+                  fixture.get("match_format") or fixture.get("format"),team_a,team_b,
+                  fixture.get("venue"),_json(fixture),fixture_hash))
+            event_sequence = int(previous[1] or 0) if previous else 0
+            if not previous or previous[0] != fixture_hash:
+                event_sequence += 1
+                event_id = str(uuid.uuid4())
+                payload = {"match_id":match_id,"event_type":"fixture","event_id":event_id,
+                           "sequence":event_sequence,"fixture":fixture,"score":{}}
+                encoded = base64.b64encode(_json(payload).encode("utf-8")).decode("ascii")
+                envelope = _json({"payload":encoded})
+                cursor.execute("""
+                  INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,envelope)
+                  VALUES(%s,%s,%s,'fixture',%s,%s)
+                """,(event_id,match_id,event_sequence,fixture_hash,envelope))
+                cursor.execute("UPDATE cricket_matches SET last_fixture_hash=%s,event_sequence=%s WHERE match_id=%s",
+                               (fixture_hash,event_sequence,match_id))
+            for team in (team_a,team_b):
                 if team:
-                    cursor.execute("INSERT INTO cricket_teams(team_name) VALUES(%s) ON CONFLICT(team_name) DO UPDATE SET updated_at=NOW()", (str(team),))
+                    cursor.execute("INSERT INTO cricket_teams(team_name) VALUES(%s) ON CONFLICT(team_name) DO UPDATE SET updated_at=NOW()",(str(team),))
             if tournament:
-                cursor.execute("INSERT INTO cricket_tournaments(tournament_name) VALUES(%s) ON CONFLICT(tournament_name) DO UPDATE SET updated_at=NOW()", (str(tournament),))
-            squad = fixture.get("squad") or fixture.get("squads") or []
-            if isinstance(squad, list):
+                cursor.execute("INSERT INTO cricket_tournaments(tournament_name) VALUES(%s) ON CONFLICT(tournament_name) DO UPDATE SET updated_at=NOW()",(str(tournament),))
+            squad=fixture.get("squad") or fixture.get("squads") or []
+            if isinstance(squad,list):
                 for entry in squad:
-                    if not isinstance(entry, dict):
+                    if not isinstance(entry,dict):
                         continue
-                    team = str(entry.get("team") or entry.get("team_name") or team_a or "")
-                    player = str(entry.get("name") or entry.get("player_name") or "").strip()
+                    team=str(entry.get("team") or entry.get("team_name") or team_a or "")
+                    player=str(entry.get("name") or entry.get("player_name") or "").strip()
                     if player and team:
                         cursor.execute("""
                           INSERT INTO cricket_match_squads(match_id,team_name,player_name,player_data)
                           VALUES(%s,%s,%s,%s::jsonb)
                           ON CONFLICT(match_id,team_name,player_name) DO UPDATE SET
                             player_data=EXCLUDED.player_data,updated_at=NOW()
-                        """, (match_id, team, player, _json(entry)))
-            saved += 1
+                        """,(match_id,team,player,_json(entry)))
+            saved+=1
         connection.commit()
         return saved
     except Exception:
@@ -208,70 +232,87 @@ def save_fixtures(fixtures):
     finally:
         connection.close()
 
-
 def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_digest=None,
                               live_envelope=None, scorecard_envelope=None):
-    """Persist a score transition and its outbound events in one transaction."""
+    """Persist score history and webhook events atomically; duplicate polls are idempotent."""
     if not database_configured():
         return {"persisted": False, "sequence": 0, "queued": 0}
     match_id = str(match_id)
     connection = _connect()
     try:
         cursor = connection.cursor()
-        cursor.execute("SELECT score_sequence,last_score_hash FROM cricket_matches WHERE match_id=%s FOR UPDATE", (match_id,))
-        current = cursor.fetchone()
+        cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
+        current=cursor.fetchone()
         if not current:
-            save_fixtures([fixture or {"id": match_id}])
-            cursor.execute("SELECT score_sequence,last_score_hash FROM cricket_matches WHERE match_id=%s FOR UPDATE", (match_id,))
-            current = cursor.fetchone()
-        sequence = int(current[0] or 0)
-        previous_hash = current[1]
-        changed = previous_hash != live_digest
+            teams=(fixture or {}).get("teams") or []
+            cursor.execute("""
+              INSERT INTO cricket_matches(match_id,tournament,status,match_date,format,team_a,team_b,venue,fixture)
+              VALUES(%s,%s,%s,NULLIF(%s,'')::date,%s,%s,%s,%s,%s::jsonb)
+              ON CONFLICT(match_id) DO NOTHING
+            """,(match_id,(fixture or {}).get("tournament"),(fixture or {}).get("status"),
+                 str((fixture or {}).get("match_date") or ""),(fixture or {}).get("match_format") or (fixture or {}).get("format"),
+                 (fixture or {}).get("team_a") or (teams[0] if teams else None),
+                 (fixture or {}).get("team_b") or (teams[1] if len(teams)>1 else None),
+                 (fixture or {}).get("venue"),_json(fixture)))
+            cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
+            current=cursor.fetchone()
+        score_sequence,previous_hash,previous_card_hash,event_sequence=current
+        score_sequence=int(score_sequence or 0)
+        event_sequence=int(event_sequence or 0)
+        changed=previous_hash!=live_digest
         if changed:
-            sequence += 1
+            score_sequence+=1
             cursor.execute("""
               UPDATE cricket_matches SET current_score=%s::jsonb,last_score_hash=%s,
                 score_sequence=%s,status=COALESCE(%s,status),updated_at=NOW()
               WHERE match_id=%s
-            """, (_json(score), live_digest, sequence, score.get("status"), match_id))
-            cursor.execute("""
-              INSERT INTO cricket_score_history(match_id,sequence,score_hash,score)
-              VALUES(%s,%s,%s,%s::jsonb)
-            """, (match_id, sequence, live_digest, _json(score)))
+            """,(_json(score),live_digest,score_sequence,score.get("status"),match_id))
+            cursor.execute("INSERT INTO cricket_score_history(match_id,sequence,score_hash,score) VALUES(%s,%s,%s,%s::jsonb)",
+                           (match_id,score_sequence,live_digest,_json(score)))
             if str(score.get("status") or "").upper() in ("COMPLETED","FINISHED","RESULT","ABANDONED","CANCELLED","NO_RESULT"):
                 cursor.execute("""
-                  INSERT INTO cricket_match_results(match_id,result,final_score)
-                  VALUES(%s,%s,%s::jsonb)
-                  ON CONFLICT(match_id) DO UPDATE SET result=EXCLUDED.result,
-                    final_score=EXCLUDED.final_score,confirmed_at=NOW()
-                """, (match_id, score.get("result") or score.get("status"), _json(score)))
+                  INSERT INTO cricket_match_results(match_id,result,final_score) VALUES(%s,%s,%s::jsonb)
+                  ON CONFLICT(match_id) DO UPDATE SET result=EXCLUDED.result,final_score=EXCLUDED.final_score,confirmed_at=NOW()
+                """,(match_id,score.get("result") or score.get("status"),_json(score)))
         else:
-            cursor.execute("UPDATE cricket_matches SET current_score=%s::jsonb,updated_at=NOW() WHERE match_id=%s",
-                           (_json(score), match_id))
-        queued = 0
-        if live_envelope and changed:
-            event_id = str(uuid.uuid4())
+            cursor.execute("UPDATE cricket_matches SET current_score=%s::jsonb,updated_at=NOW() WHERE match_id=%s",(_json(score),match_id))
+        queued=0
+        def make_envelope(event_type,event_id,sequence):
+            payload={"match_id":match_id,"event_type":event_type,"event_id":event_id,
+                     "sequence":sequence,"fixture":fixture or {},"score":score}
+            encoded=base64.b64encode(_json(payload).encode("utf-8")).decode("ascii")
+            return _json({"payload":encoded})
+        if changed:
+            event_sequence+=1
+            event_id=str(uuid.uuid4())
             cursor.execute("""
               INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,envelope)
               VALUES(%s,%s,%s,'live_score',%s,%s)
-              ON CONFLICT(match_id,event_type,sequence) DO NOTHING
-            """, (event_id, match_id, sequence, live_digest, live_envelope))
-            queued += cursor.rowcount
-        if scorecard_envelope and scorecard_digest:
+            """,(event_id,match_id,event_sequence,live_digest,live_envelope or make_envelope("live_score",event_id,event_sequence)))
+            queued+=1
+        card_fields=("batting","bowling","innings","innings_scores","extras","extras_detail","fall_of_wickets","scorecard","scorecard_details")
+        has_card=any(score.get(field) not in (None,"",[],{}) for field in card_fields)
+        card_changed=bool(has_card and scorecard_digest and previous_card_hash!=scorecard_digest)
+        if card_changed:
+            event_sequence+=1
+            event_id=str(uuid.uuid4())
             cursor.execute("""
               INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,requires_live_digest,envelope)
               VALUES(%s,%s,%s,'scorecard',%s,%s,%s)
-              ON CONFLICT(match_id,event_type,sequence) DO NOTHING
-            """, (str(uuid.uuid4()), match_id, sequence, scorecard_digest, live_digest, scorecard_envelope))
-            queued += cursor.rowcount
+            """,(event_id,match_id,event_sequence,scorecard_digest,live_digest,
+                 scorecard_envelope or make_envelope("scorecard",event_id,event_sequence)))
+            queued+=1
+            cursor.execute("UPDATE cricket_matches SET last_scorecard_hash=%s,event_sequence=%s WHERE match_id=%s",
+                           (scorecard_digest,event_sequence,match_id))
+        elif changed:
+            cursor.execute("UPDATE cricket_matches SET event_sequence=%s WHERE match_id=%s",(event_sequence,match_id))
         connection.commit()
-        return {"persisted": changed, "sequence": sequence, "queued": queued}
+        return {"persisted":changed,"sequence":score_sequence,"queued":queued}
     except Exception:
         connection.rollback()
         raise
     finally:
         connection.close()
-
 
 def claim_due_events(limit=3, now=None):
     if not database_configured():
@@ -289,9 +330,9 @@ def claim_due_events(limit=3, now=None):
               WHERE live.match_id=o.match_id AND live.event_type='live_score'
                 AND live.digest=o.requires_live_digest AND live.status='DELIVERED'
             ))
-            ORDER BY CASE o.event_type WHEN 'live_score' THEN 0 ELSE 1 END,
+            ORDER BY CASE o.event_type WHEN 'fixture' THEN 0 WHEN 'live_score' THEN 1 ELSE 2 END,
                      o.next_attempt_at,o.created_at
-            FOR UPDATE SKIP LOCKED LIMIT %s
+            LIMIT %s FOR UPDATE SKIP LOCKED
           )
           UPDATE cricket_webhook_outbox o SET status='IN_FLIGHT',
             lease_until=NOW()+INTERVAL '45 seconds'
