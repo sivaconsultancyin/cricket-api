@@ -718,6 +718,13 @@ def extract_match_format(title, metadata=None):
     or BBL fixture as TEST.
     """
     title_text = str(title or "")
+    if re.search(r"\\bsoft\\s*ball\\b", title_text, re.I):
+        return "SOFTBALL"
+    if isinstance(metadata, dict):
+        sport = " ".join(str(metadata.get(key) or "") for key in
+                         ("sport", "sportName", "sport_name", "category"))
+        if re.search(r"\\bsoft\\s*ball\\b", sport, re.I):
+            return "SOFTBALL"
     # The fixture's own title is the strongest evidence. Check limited-overs
     # tokens before generic competition metadata to avoid cross-card leakage.
     match = re.search(r"\\b(T20I|T20|T10|ODI|OD)\\b", title_text, flags=re.I)
