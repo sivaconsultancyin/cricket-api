@@ -54,14 +54,41 @@ _original_schedule_snapshot = cricket_main.get_schedule_snapshot
 
 def _schedule_snapshot_with_postgres():
     result = _original_schedule_snapshot()
-    if postgres_store.database_configured() and result and len(result) >= 2:
-        try:
-            eligible = [row for row in result[1]
-                        if not cricket_main._is_softball_match(row)
-                        and not cricket_main.is_test_match(row.get("title"), row)]
+    if not result or len(result) < 2 or not isinstance(result[1], list):
+        return result
+
+    # The all-series schedule can be the only source that marks a match LIVE.
+    # Publish those IDs directly to the score poller; /upcoming-matches filters
+    # them out by design and must not be the discovery hand-off.
+    try:
+        eligible = [
+            row for row in result[1]
+            if isinstance(row, dict)
+            and not cricket_main._is_softball_match(row)
+            and not cricket_main.is_test_match(row.get("title"), row)
+        ]
+        live_fixtures = [
+            row for row in eligible
+            if cricket_main._is_live_match_status(row.get("status"))
+        ]
+        for fixture in eligible:
+            match_id = str(fixture.get("id") or fixture.get("match_id") or "")
+            if match_id:
+                _latest_fixtures[match_id] = fixture
+        cricket_main.set_live_match_ids([
+            fixture.get("id") or fixture.get("match_id")
+            for fixture in live_fixtures
+        ])
+        if live_fixtures:
+            logger.info(
+                "Schedule discovery published %s live match IDs to score poller: %s",
+                len(live_fixtures),
+                [str(row.get("id") or row.get("match_id")) for row in live_fixtures],
+            )
+        if postgres_store.database_configured():
             postgres_store.save_fixtures(eligible)
-        except Exception:
-            logger.exception("Could not persist upcoming cricket fixtures")
+    except Exception:
+        logger.exception("Could not process discovered cricket schedule fixtures")
     return result
 
 cricket_main.get_schedule_snapshot = _schedule_snapshot_with_postgres
@@ -358,9 +385,10 @@ def _queue_live_score_payload(match_id, score):
         score["status"] = "COMPLETED"
     if not is_confirmed_live_match(score, fixture) and not is_final:
         return False
-    secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    if not os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() or not secret:
-        return False
+    webhook_configured = bool(
+        os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+        and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+    )
     if postgres_store.database_configured():
         live_digest = _live_score_digest(match_id, score)
         scorecard_fields = ("batting", "bowling", "innings", "innings_scores", "extras",
@@ -371,11 +399,21 @@ def _queue_live_score_payload(match_id, score):
             card_source, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")).hexdigest() if has_card else None
         result = postgres_store.persist_score_and_enqueue(
-            match_id, fixture, score, live_digest, scorecard_digest=card_digest
+            match_id, fixture, score, live_digest,
+            scorecard_digest=card_digest,
+            enqueue_webhook=webhook_configured,
         )
         logger.info("PostgreSQL score transition match_id=%s persisted=%s queued=%s sequence=%s",
                     match_id, result["persisted"], result["queued"], result["sequence"])
+        if not webhook_configured and result["persisted"]:
+            logger.info(
+                "Score persisted locally; webhook delivery is disabled match_id=%s",
+                match_id,
+            )
         return bool(result["persisted"] or result["queued"])
+    if not webhook_configured:
+        return False
+    secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
     compact = dict(score)
     details = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail",
                "fall_of_wickets", "scorecard", "scorecard_details")
