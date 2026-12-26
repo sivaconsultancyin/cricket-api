@@ -718,24 +718,24 @@ def extract_match_format(title, metadata=None):
     or BBL fixture as TEST.
     """
     title_text = str(title or "")
-    if re.search(r"\\bsoft\\s*ball\\b", title_text, re.I):
+    if re.search(r"\bsoft\s*ball\b", title_text, re.I):
         return "SOFTBALL"
     if isinstance(metadata, dict):
         sport = " ".join(str(metadata.get(key) or "") for key in
                          ("sport", "sportName", "sport_name", "category"))
-        if re.search(r"\\bsoft\\s*ball\\b", sport, re.I):
+        if re.search(r"\bsoft\s*ball\b", sport, re.I):
             return "SOFTBALL"
     # The fixture's own title is the strongest evidence. Check limited-overs
     # tokens before generic competition metadata to avoid cross-card leakage.
-    match = re.search(r"\\b(T20I|T20|T10|ODI|OD)\\b", title_text, flags=re.I)
+    match = re.search(r"\b(T20I|T20|T10|ODI|OD)\b", title_text, flags=re.I)
     if match:
         value = match.group(1).upper()
         return "ODI" if value == "OD" else value
-    if re.search(r"\\b(?:only\\s+)?(?:unofficial\\s+)?test\\b", title_text, flags=re.I):
+    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", title_text, flags=re.I):
         return "TEST"
-    if re.search(r"\\b(first[- ]class|four[- ]day)\\b", title_text, flags=re.I):
+    if re.search(r"\b(first[- ]class|four[- ]day)\b", title_text, flags=re.I):
         return "FIRST_CLASS"
-    if re.search(r"\\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\\b", title_text, re.I):
+    if re.search(r"\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\b", title_text, re.I):
         return "LIST_A"
 
     if isinstance(metadata, dict):
@@ -743,7 +743,7 @@ def extract_match_format(title, metadata=None):
         for key in ("matchFormat", "match_format", "format", "matchType", "match_type"):
             value = metadata.get(key)
             if isinstance(value, str) and value.strip():
-                normalized = re.sub(r"\\s+", " ", value.strip().upper())
+                normalized = re.sub(r"\s+", " ", value.strip().upper())
                 if normalized in ("TEST", "TEST MATCH"):
                     return "TEST"
                 if "FIRST" in normalized or "FOUR DAY" in normalized:
@@ -759,11 +759,11 @@ def extract_match_format(title, metadata=None):
         # never be searched for the word "Test" (e.g. a neighbouring card).
         series = " ".join(str(metadata.get(key) or "") for key in
                           ("seriesName", "series_name", "tournamentName", "competitionName"))
-        if re.search(r"\\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\\b", series, re.I):
+        if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", series, re.I):
             return "League/Domestic"
 
     # A competition name in this fixture's own title is safe fallback evidence.
-    if re.search(r"\\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\\b", title_text, re.I):
+    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", title_text, re.I):
         return "League/Domestic"
     return None
 
