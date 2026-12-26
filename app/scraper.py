@@ -905,7 +905,7 @@ def extract_live_matches(soup, schedule_mode=False):
             if format_card is None:
                 break
             match_links = format_card.find_all(
-                "a", href=re.compile(r"/live-cricket-scores/\\d+")
+                "a", href=re.compile(r"/live-cricket-scores/\d+")
             )
             context_text = format_card.get_text(" ", strip=True)
             if len(match_links) == 1 and context_text and len(context_text) <= 700:
