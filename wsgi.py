@@ -377,9 +377,19 @@ def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
     return delivered
 
 
+def _webhook_delivery_enabled():
+    """Require an explicit opt-in before any durable outbox event can be sent."""
+    return os.environ.get("BIGDADDY_WEBHOOK_ENABLED", "0").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
 def _webhook_delivery_loop():
     """Drain signed live score + full scorecard updates without blocking polling."""
     webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+    if not _webhook_delivery_enabled():
+        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_ENABLED is not enabled")
+        return
     if not webhook_url:
         logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL missing")
         return
@@ -411,7 +421,8 @@ def _queue_live_score_payload(match_id, score):
     if not is_confirmed_live_match(score, fixture) and not is_final:
         return False
     webhook_configured = bool(
-        os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+        _webhook_delivery_enabled()
+        and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
         and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
     )
     if postgres_store.database_configured():
@@ -551,10 +562,10 @@ if BACKGROUND_WORKER_ENABLED:
     Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
     logger.info("Dedicated live score + scorecard push worker loops enabled")
 
-if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
-    logger.info("BigDaddy webhook mode enabled; signed score push is active")
+if _webhook_delivery_enabled() and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
+    logger.info("BigDaddy webhook mode enabled by explicit opt-in; signed score push is active")
 else:
-    logger.warning("BigDaddy webhook mode disabled: BIGDADDY_WEBHOOK_URL/SECRET not configured; provider polling remains active")
+    logger.warning("BigDaddy webhook mode disabled; set BIGDADDY_WEBHOOK_ENABLED=1 only after receiver migration and deployment")
 
 
 if __name__ == "__main__":
