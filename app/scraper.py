@@ -896,16 +896,21 @@ def extract_live_matches(soup, schedule_mode=False):
             elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
                 status = "Completed"
 
-        # Some homepage anchors contain only team names. Inspect nearby card
-        # text as well as structured metadata to identify unofficial Tests.
+        # Use competition context only from the nearest self-contained card.
+        # A shared parent with multiple match links can leak a neighbour's format
+        # (for example, a Test badge being applied to a T20I card).
         format_context = [raw_title, title]
-        format_card = anchor
+        format_card = anchor.parent
         for _ in range(5):
             if format_card is None:
                 break
+            match_links = format_card.find_all(
+                "a", href=re.compile(r"/live-cricket-scores/\\d+")
+            )
             context_text = format_card.get_text(" ", strip=True)
-            if context_text and len(context_text) <= 700:
+            if len(match_links) == 1 and context_text and len(context_text) <= 700:
                 format_context.append(context_text)
+                break
             format_card = format_card.parent
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
         team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
@@ -1066,9 +1071,8 @@ def extract_live_matches(soup, schedule_mode=False):
             "teams": [clean_team_name(name) for name in teams[:2]],
             "title": title,
             "status": status,
-            "match_format": (
-                extract_match_format(raw_title, metadata)
-                or extract_match_format(title, metadata)
+            "match_format": extract_match_format(
+                " ".join(format_context), metadata
             ),
             "start_time": start_time,
             "match_date": match_date
