@@ -525,6 +525,33 @@ else:
     logger.info("Live-score background worker disabled in this web process")
 
 
+
+def _recover_final_results_loop():
+    """Recheck stale local in-progress matches even after they disappear from live discovery."""
+    while True:
+        try:
+            if postgres_store.database_configured():
+                candidates = postgres_store.get_matches_needing_final_check(limit=3)
+                for item in candidates:
+                    match_id = str(item.get("match_id") or "").strip()
+                    if not match_id:
+                        continue
+                    try:
+                        # The normal recovery wrapper persists verified live/final snapshots
+                        # and queues them idempotently through the PostgreSQL outbox.
+                        soup, score, error = cricket_main.fetch_match_detail(int(match_id))
+                        if soup is None or not isinstance(score, dict):
+                            logger.info(
+                                "Final-result recovery had no usable provider response match_id=%s error=%s",
+                                match_id, error,
+                            )
+                    except Exception:
+                        logger.exception("Final-result recovery failed match_id=%s", match_id)
+        except Exception:
+            logger.exception("Could not enumerate stale matches for final-result recovery")
+        time.sleep(60)
+
+
 def _discover_live_matches_loop():
     """Discover live and scheduled fixtures; persist every eligible fixture locally."""
     last_upcoming_refresh = 0.0
@@ -559,6 +586,7 @@ def _discover_live_matches_loop():
 if BACKGROUND_WORKER_ENABLED:
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+    Thread(target=_recover_final_results_loop, name="final-result-recovery", daemon=True).start()
     Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
     logger.info("Dedicated live score + scorecard push worker loops enabled")
 
