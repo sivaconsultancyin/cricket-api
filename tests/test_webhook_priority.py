@@ -23,6 +23,7 @@ class WebhookPriorityTests(unittest.TestCase):
         self.env = patch.dict(os.environ, {
             "BIGDADDY_WEBHOOK_URL": "https://example.test/webhook",
             "BIGDADDY_WEBHOOK_SECRET": "test-secret",
+            "BIGDADDY_WEBHOOK_ENABLED": "1",
         })
         self.env.start()
         self.live_check = patch.object(wsgi, "is_confirmed_live_match", return_value=True)
