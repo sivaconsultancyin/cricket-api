@@ -440,7 +440,7 @@ def get_matches_needing_final_check(limit=3):
         cursor = connection.cursor()
         cursor.execute("""
           SELECT match_id,fixture FROM cricket_matches
-          WHERE UPPER(COALESCE(status,'')) IN ('LIVE','IN_PROGRESS','INNINGS_BREAK','UNKNOWN')
+          WHERE UPPER(REPLACE(COALESCE(status,''),' ','_')) IN ('LIVE','IN_PROGRESS','INNINGS_BREAK','STUMPS','LUNCH','TEA','UNKNOWN')
             AND match_date <= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
             AND updated_at < NOW()-INTERVAL '3 minutes'
           ORDER BY updated_at ASC
