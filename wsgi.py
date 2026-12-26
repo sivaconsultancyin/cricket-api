@@ -86,12 +86,7 @@ def _schedule_snapshot_with_postgres():
     # Publish those IDs directly to the score poller; /upcoming-matches filters
     # them out by design and must not be the discovery hand-off.
     try:
-        eligible = [
-            row for row in result[1]
-            if isinstance(row, dict)
-            and not cricket_main._is_softball_match(row)
-            and not cricket_main.is_test_match(row.get("title"), row)
-        ]
+        eligible = [row for row in result[1] if isinstance(row, dict)]
         live_fixtures = [
             row for row in eligible
             if cricket_main._is_live_match_status(row.get("status"))
