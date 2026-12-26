@@ -720,8 +720,9 @@ def create_app():
         
         matches = extract_live_matches(soup)
         # Publish every provider-listed cricket format and category, including
-        # Test, first-class, and softball. Do not apply format/sport exclusions.
-        matches = enrich_missing_team_metadata(matches)
+        # Test, first-class, and softball. Do not perform match-facts lookups
+        # during the live-feed request: provider team labels are already supplied,
+        # and enrichment adds latency and another upstream failure point.
         by_id = {}
         for item in matches:
             try:
@@ -801,9 +802,9 @@ def create_app():
             "result_title": 0,
         }
 
-        # Enrich every provider-listed category; do not filter by match format.
-        matches = enrich_missing_team_metadata(matches)
-
+        # Validate schedule data as supplied. Avoid per-fixture match-facts
+        # requests here: incomplete fixtures remain safely excluded rather than
+        # blocking the entire feed on slow upstream metadata calls.
         for match in matches:
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
