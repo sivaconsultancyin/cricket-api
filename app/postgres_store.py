@@ -323,8 +323,8 @@ def claim_due_events(limit=3, now=None):
         cursor.execute("""
           WITH due AS (
             SELECT o.event_id FROM cricket_webhook_outbox o
-            WHERE (o.status='PENDING' AND o.next_attempt_at<=COALESCE(%s,NOW()))
-               OR (o.status='IN_FLIGHT' AND o.lease_until<NOW())
+            WHERE ((o.status='PENDING' AND o.next_attempt_at<=COALESCE(%s,NOW()))
+               OR (o.status='IN_FLIGHT' AND o.lease_until<NOW()))
             AND (o.event_type<>'scorecard' OR EXISTS (
               SELECT 1 FROM cricket_webhook_outbox live
               WHERE live.match_id=o.match_id AND live.event_type='live_score'
