@@ -168,7 +168,7 @@ def save_fixtures(fixtures):
         for source_fixture in rows:
             fixture = dict(source_fixture)
             status_text = str(fixture.get("status") or "").strip().casefold()
-            if not fixture.get("match_date") and status_text in ("live", "in progress", "innings break"):
+            if not fixture.get("match_date") and status_text in ("live", "in progress", "in_progress", "innings break", "innings_break"):
                 india_tz = timezone(timedelta(hours=5, minutes=30))
                 fixture["match_date"] = datetime.now(india_tz).date().isoformat()
             match_id = str(fixture.get("id") or fixture.get("match_id") or "").strip()
