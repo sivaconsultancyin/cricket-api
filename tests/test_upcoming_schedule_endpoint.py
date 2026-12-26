@@ -65,7 +65,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([row["id"] for row in payload["matches"]], [10])
-        self.assertEqual(payload["pagination"]["total"], 0)
+        self.assertEqual(payload["pagination"]["total"], 1)
 
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
