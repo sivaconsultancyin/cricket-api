@@ -146,6 +146,7 @@ Edit `$HOME/.config/cricket-api/.env` and set:
 
 - `BIGDADDY_WEBHOOK_URL` to the Render endpoint ending in `/api/cricket/providers/blacff07/webhook`.
 - `BIGDADDY_WEBHOOK_SECRET` to the same long random secret configured on BigDaddy.
+- Keep `BIGDADDY_WEBHOOK_ENABLED=0` until the BigDaddy receiver migration is applied and the receiver is deployed and verified. Only then explicitly set it to `1`.
 - `DATABASE_URL` to the local Termux PostgreSQL database (the example uses the Termux user role).
 
 Start the service:
