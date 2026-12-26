@@ -19,7 +19,6 @@ from .scraper import (
     extract_start_time_from_match_page,
     extract_match_data,
     clean_team_name,
-    is_test_match,
 )
 
 def _team_name_is_unresolved(name):
@@ -719,9 +718,7 @@ def create_app():
                 continue
         clean_matches = []
         for m in by_id.values():
-            # Only return matches explicitly identified as currently in play.
-            if str(m.get('status', '')).strip().lower() != 'live':
-                continue
+            # Include every explicit in-progress state (including stumps and innings break).
             try:
                 clean_matches.append({
                     'id': int(m['id']),
@@ -742,7 +739,7 @@ def create_app():
     @app.route('/upcoming-matches', methods=['GET'])
     @cache_ttl(60)
     def upcoming_matches():
-        """Return supported scheduled cricket fixtures, excluding Test formats."""
+        """Return scheduled fixtures across all formats and sports categories."""
         # The homepage only contains a small "current matches" carousel. It
         # omits future fixtures (including dates later in the current month).
         # Use Cricbuzz's all-categories schedule page as the source of truth.
