@@ -711,29 +711,53 @@ def is_test_match(title, metadata=None):
 
 
 def extract_match_format(title, metadata=None):
-    """Return the source format, including multi-day and limited-overs cricket."""
-    if isinstance(metadata, dict):
-        for key in ("matchFormat", "format", "matchType"):
-            value = metadata.get(key)
-            if isinstance(value, str) and value.strip():
-                normalized = value.strip().upper()
-                if "TEST" in normalized:
-                    return "TEST"
-                if "FIRST" in normalized or "FOUR DAY" in normalized:
-                    return "FIRST_CLASS"
-                return normalized
-    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", title or "", flags=re.I):
-        return "TEST"
-    if re.search(r"\b(first[- ]class|four[- ]day)\b", title or "", flags=re.I):
-        return "FIRST_CLASS"
-    match = re.search(r"\b(T20I|T20|T10|ODI|OD)\b", title or "", flags=re.I)
+    """Classify a fixture from its own title and match-specific metadata.
+
+    Do not classify from broad ancestor/card text: Cricbuzz schedule cards can
+    share containers, so a neighbouring Test badge can otherwise mark a T20I
+    or BBL fixture as TEST.
+    """
+    title_text = str(title or "")
+    # The fixture's own title is the strongest evidence. Check limited-overs
+    # tokens before generic competition metadata to avoid cross-card leakage.
+    match = re.search(r"\\b(T20I|T20|T10|ODI|OD)\\b", title_text, flags=re.I)
     if match:
         value = match.group(1).upper()
         return "ODI" if value == "OD" else value
-    if re.search(r"\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\b", title or "", re.I):
+    if re.search(r"\\b(?:only\\s+)?(?:unofficial\\s+)?test\\b", title_text, flags=re.I):
+        return "TEST"
+    if re.search(r"\\b(first[- ]class|four[- ]day)\\b", title_text, flags=re.I):
+        return "FIRST_CLASS"
+    if re.search(r"\\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\\b", title_text, re.I):
         return "LIST_A"
-    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", title or "", re.I):
-        return "League/Domestic"
+
+    if isinstance(metadata, dict):
+        # These are match-specific format fields, unlike ancestor text.
+        for key in ("matchFormat", "match_format", "format", "matchType", "match_type"):
+            value = metadata.get(key)
+            if isinstance(value, str) and value.strip():
+                normalized = re.sub(r"\\s+", " ", value.strip().upper())
+                if normalized in ("TEST", "TEST MATCH"):
+                    return "TEST"
+                if "FIRST" in normalized or "FOUR DAY" in normalized:
+                    return "FIRST_CLASS"
+                if normalized in ("OD", "ODI"):
+                    return "ODI"
+                if normalized in ("T20", "T20I", "T10", "LIST_A"):
+                    return normalized
+                if normalized not in ("UNKNOWN", "N/A", "NONE"):
+                    return normalized
+
+        # Series/competition names may identify domestic formats, but must
+        # never be searched for the word "Test" (e.g. a neighbouring card).
+        series = " ".join(str(metadata.get(key) or "") for key in
+                          ("seriesName", "series_name", "tournamentName", "competitionName"))
+        if re.search(r"\\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\\b", series, re.I):
+            if re.search(r"\\b(big bash|ipl|premier league|super smash|sa20|ilt20|psl|cpl|lpl|bpl|mlc|t20 blast|t20 league)\\b", series, re.I):
+                return "T20"
+            if re.search(r"\\b(vijay hazare|one[- ]day|list[- ]a|marsh cup)\\b", series, re.I):
+                return "LIST_A"
+            return "FIRST_CLASS"
     return None
 
 
