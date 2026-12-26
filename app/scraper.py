@@ -1060,8 +1060,7 @@ def extract_live_matches(soup, schedule_mode=False):
             "title": title,
             "status": status,
             "match_format": (
-                extract_match_format(" ".join(format_context), metadata)
-                or extract_match_format(raw_title, metadata)
+                extract_match_format(raw_title, metadata)
                 or extract_match_format(title, metadata)
             ),
             "start_time": start_time,
