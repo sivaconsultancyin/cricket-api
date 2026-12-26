@@ -84,13 +84,15 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "status": "upcoming", "match_format": "TEST", "start_time": started},
             {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
+            {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B Softball",
+             "status": "upcoming", "match_format": "SOFTBALL", "start_time": started},
         ]
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
         # Every Test and first-class fixture is retained in the player schedule.
-        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 204})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 204, 205})
         fetch_match_metadata.assert_not_called()
 
     @patch("app.main.extract_live_matches")
@@ -139,14 +141,16 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "title": "South Africa vs England, 1st Test", "status": "live",
              "match_format": "TEST", "start_time": None},
             {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
-             "status": "live", "match_format": "FIRST_CLASS", "start_time": None},
+             "status": "innings break", "match_format": "FIRST_CLASS", "start_time": None},
+            {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B Softball",
+             "status": "live", "match_format": "SOFTBALL", "start_time": None},
         ]
 
         response = self.client.get("/live-matches")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 204})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 204, 205})
         fetch_match_metadata.assert_not_called()
         self.assertEqual(fetch_page.call_count, 1)
 
