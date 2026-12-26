@@ -57,8 +57,30 @@ def test_known_cricbuzz_team_spelling_variants_are_corrected():
 def test_detects_match_formats():
     assert extract_match_format("India vs Sri Lanka, 3rd ODI") == "ODI"
     assert extract_match_format("Stars vs Strikers, Big Bash League") == "League/Domestic"
-    assert extract_match_format("India A vs England A, unofficial Test") is None
+    assert extract_match_format("India A vs England A, unofficial Test") == "TEST"
 
+
+
+def test_format_detection_does_not_leak_neighbouring_test_badges():
+    assert extract_match_format(
+        "Thailand vs Uzbekistan, 3rd T20I",
+        {"matchFormat": "TEST"},
+    ) == "T20I"
+    assert extract_match_format(
+        "BRH vs ADS, 15th Match",
+        {"seriesName": "Big Bash League"},
+    ) == "League/Domestic"
+    assert extract_match_format(
+        "NWEST vs DOL, 28th Match",
+        {"matchFormat": "FIRST_CLASS"},
+    ) == "FIRST_CLASS"
+    assert extract_match_format(
+        "Australia vs New Zealand, 3rd Test",
+    ) == "TEST"
+    assert extract_match_format(
+        "Regional Softball League",
+        {"sport": "Softball"},
+    ) == "SOFTBALL"
 
 
 def test_excludes_softball_but_keeps_womens_cricket():

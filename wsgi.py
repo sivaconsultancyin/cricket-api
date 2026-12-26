@@ -14,9 +14,11 @@ import requests
 from app import main as cricket_main
 from app.data_recovery import recover_match_data
 from app.live_status import is_confirmed_live_match
+from app import postgres_store
 
 logger = logging.getLogger(__name__)
 app = cricket_main.create_app()
+postgres_store.initialize_database()
 
 _latest_fixtures = {}
 _last_pushed_hashes = {}
@@ -30,6 +32,12 @@ WEBHOOK_MAX_ATTEMPTS = 5
 
 def _capture_live_fixtures(soup, *args, **kwargs):
     matches = _original_extract_live_matches(soup, *args, **kwargs)
+    if postgres_store.database_configured():
+        try:
+            # Persist all provider-listed categories, including Test, first-class, and softball.
+            postgres_store.save_fixtures(matches)
+        except Exception:
+            logger.exception("Could not persist discovered cricket fixtures")
     if not kwargs.get("schedule_mode", False):
         for fixture in matches:
             match_id = str(fixture.get("id") or fixture.get("match_id") or "")
@@ -40,6 +48,75 @@ def _capture_live_fixtures(soup, *args, **kwargs):
 
 _original_extract_live_matches = cricket_main.extract_live_matches
 cricket_main.extract_live_matches = _capture_live_fixtures
+
+# Homepage and schedule discovery are complementary providers. A homepage
+# refresh with zero matches must not erase LIVE IDs found on the all-series
+# schedule page (and vice versa).
+_original_set_live_match_ids = cricket_main.set_live_match_ids
+_homepage_live_match_ids = set()
+_schedule_live_match_ids = set()
+_discovery_ids_lock = Lock()
+
+
+def _set_live_match_ids_with_schedule(match_ids):
+    normalized = set()
+    for match_id in match_ids or []:
+        try:
+            normalized.add(int(match_id))
+        except (TypeError, ValueError):
+            continue
+    with _discovery_ids_lock:
+        _homepage_live_match_ids.clear()
+        _homepage_live_match_ids.update(normalized)
+        combined = _homepage_live_match_ids | _schedule_live_match_ids
+    _original_set_live_match_ids(sorted(combined))
+
+
+cricket_main.set_live_match_ids = _set_live_match_ids_with_schedule
+_original_schedule_snapshot = cricket_main.get_schedule_snapshot
+
+def _schedule_snapshot_with_postgres():
+    result = _original_schedule_snapshot()
+    if not result or len(result) < 2 or not isinstance(result[1], list):
+        return result
+
+    # The all-series schedule can be the only source that marks a match LIVE.
+    # Publish those IDs directly to the score poller; /upcoming-matches filters
+    # them out by design and must not be the discovery hand-off.
+    try:
+        eligible = [row for row in result[1] if isinstance(row, dict)]
+        live_fixtures = [
+            row for row in eligible
+            if cricket_main._is_live_match_status(row.get("status"))
+        ]
+        for fixture in eligible:
+            match_id = str(fixture.get("id") or fixture.get("match_id") or "")
+            if match_id:
+                _latest_fixtures[match_id] = fixture
+        schedule_ids = set()
+        for fixture in live_fixtures:
+            try:
+                schedule_ids.add(int(fixture.get("id") or fixture.get("match_id")))
+            except (TypeError, ValueError):
+                continue
+        with _discovery_ids_lock:
+            _schedule_live_match_ids.clear()
+            _schedule_live_match_ids.update(schedule_ids)
+            combined_ids = _homepage_live_match_ids | _schedule_live_match_ids
+        _original_set_live_match_ids(sorted(combined_ids))
+        if live_fixtures:
+            logger.info(
+                "Schedule discovery published %s live match IDs to score poller: %s",
+                len(live_fixtures),
+                [str(row.get("id") or row.get("match_id")) for row in live_fixtures],
+            )
+        if postgres_store.database_configured():
+            postgres_store.save_fixtures(eligible)
+    except Exception:
+        logger.exception("Could not process discovered cricket schedule fixtures")
+    return result
+
+cricket_main.get_schedule_snapshot = _schedule_snapshot_with_postgres
 _original_fetch_match_detail = cricket_main.fetch_match_detail
 
 
@@ -228,11 +305,43 @@ def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now
 
 
 def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
-    """Deliver due score updates independently from Cricbuzz polling.
+    """Deliver due events from PostgreSQL, recovering automatically after restarts."""
+    if postgres_store.database_configured():
+        events = postgres_store.claim_due_events(limit=max_workers)
+        delivered = 0
+        secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+        for event in events:
+            attempt = int(event["attempts"]) + 1
+            try:
+                envelope = event["envelope"]
+                encoded = json.loads(envelope)["payload"]
+                timestamp = str(int(time.time()))
+                signed = (timestamp + "." + encoded).encode("ascii")
+                signature = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+                response = requests.post(
+                    webhook_url, data=envelope.encode("utf-8"),
+                    headers={"Content-Type":"application/json",
+                             "X-Cricket-Timestamp":timestamp,
+                             "X-Cricket-Signature":"sha256="+signature,
+                             "X-Request-ID":str(event["event_id"]),
+                             "X-Cricket-Event-ID":str(event["event_id"]),
+                             "X-Cricket-Sequence":str(event["sequence"])},
+                    timeout=8,
+                )
+                response.raise_for_status()
+                postgres_store.mark_event_delivered(event["event_id"], attempt, response.status_code)
+                delivered += 1
+            except Exception as exc:
+                delay = min(5 * (2 ** min(attempt - 1, 8)), 900)
+                try:
+                    postgres_store.mark_event_retry(event["event_id"], attempt, exc, delay,
+                        getattr(getattr(exc, "response", None), "status_code", None))
+                except Exception:
+                    logger.exception("Could not persist webhook retry event_id=%s", event["event_id"])
+                logger.warning("Webhook retry scheduled event_id=%s attempt=%s error=%s",
+                               event["event_id"], attempt, exc)
+        return delivered
 
-    Provider fetch/scorecard parsing must never wait for a slow backend webhook.
-    Bound concurrent deliveries so retries cannot exhaust the worker.
-    """
     now = time.time() if now is None else now
     with _webhook_queue_lock:
         due_live = sorted(
@@ -268,9 +377,19 @@ def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
     return delivered
 
 
+def _webhook_delivery_enabled():
+    """Require an explicit opt-in before any durable outbox event can be sent."""
+    return os.environ.get("BIGDADDY_WEBHOOK_ENABLED", "0").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
 def _webhook_delivery_loop():
     """Drain signed live score + full scorecard updates without blocking polling."""
     webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+    if not _webhook_delivery_enabled():
+        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_ENABLED is not enabled")
+        return
     if not webhook_url:
         logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL missing")
         return
@@ -292,11 +411,45 @@ def _queue_live_score_payload(match_id, score):
         "status": score.get("status"), "match_format": score.get("match_format"),
         "start_time": score.get("start_time"),
     }
-    if not is_confirmed_live_match(score, fixture):
+    terminal_status = str(score.get("status") or "").strip().casefold()
+    terminal_text = " ".join((terminal_status, str(score.get("result") or ""),
+                              str(score.get("match_result") or ""))).casefold()
+    is_final = bool(re.search(r"\b(won|drawn|abandoned|no\s+result|match\s+over|completed|result)\b", terminal_text))
+    if is_final and terminal_status not in ("completed", "finished", "result", "abandoned", "cancelled", "no_result"):
+        score = dict(score)
+        score["status"] = "COMPLETED"
+    if not is_confirmed_live_match(score, fixture) and not is_final:
+        return False
+    webhook_configured = bool(
+        _webhook_delivery_enabled()
+        and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+        and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+    )
+    if postgres_store.database_configured():
+        live_digest = _live_score_digest(match_id, score)
+        scorecard_fields = ("batting", "bowling", "innings", "innings_scores", "extras",
+                            "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details")
+        has_card = any(score.get(field) not in (None, "", [], {}) for field in scorecard_fields)
+        card_source = {field: score.get(field) for field in scorecard_fields}
+        card_digest = hashlib.sha256(json.dumps(
+            card_source, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")).hexdigest() if has_card else None
+        result = postgres_store.persist_score_and_enqueue(
+            match_id, fixture, score, live_digest,
+            scorecard_digest=card_digest,
+            enqueue_webhook=webhook_configured,
+        )
+        logger.info("PostgreSQL score transition match_id=%s persisted=%s queued=%s sequence=%s",
+                    match_id, result["persisted"], result["queued"], result["sequence"])
+        if not webhook_configured and result["persisted"]:
+            logger.info(
+                "Score persisted locally; webhook delivery is disabled match_id=%s",
+                match_id,
+            )
+        return bool(result["persisted"] or result["queued"])
+    if not webhook_configured:
         return False
     secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    if not os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() or not secret:
-        return False
     compact = dict(score)
     details = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail",
                "fall_of_wickets", "scorecard", "scorecard_details")
@@ -352,7 +505,10 @@ def _push_score_when_changed(match_id, *args, **kwargs):
 # Only the dedicated worker may send provider webhooks. The web service
 # still performs Cricbuzz recovery for on-demand API reads, but must not
 # create a second webhook stream when CRICKET_BACKGROUND_WORKER=0.
-BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", "1").strip().lower() in {
+# GitHub test runners must not spawn daemon pollers while the interpreter exits.
+# Production keeps the legacy default; Termux explicitly enables the worker in run.sh.
+_worker_default = "0" if os.environ.get("GITHUB_ACTIONS", "").lower() == "true" else "1"
+BACKGROUND_WORKER_ENABLED = os.environ.get("CRICKET_BACKGROUND_WORKER", _worker_default).strip().lower() in {
     "1", "true", "yes", "on"
 }
 cricket_main.fetch_match_detail = (
@@ -369,19 +525,58 @@ else:
     logger.info("Live-score background worker disabled in this web process")
 
 
+
+def _recover_final_results_loop():
+    """Recheck stale local in-progress matches even after they disappear from live discovery."""
+    while True:
+        try:
+            if postgres_store.database_configured():
+                candidates = postgres_store.get_matches_needing_final_check(limit=3)
+                for item in candidates:
+                    match_id = str(item.get("match_id") or "").strip()
+                    if not match_id:
+                        continue
+                    try:
+                        # The normal recovery wrapper persists verified live/final snapshots
+                        # and queues them idempotently through the PostgreSQL outbox.
+                        soup, score, error = cricket_main.fetch_match_detail(int(match_id))
+                        if soup is None or not isinstance(score, dict):
+                            logger.info(
+                                "Final-result recovery had no usable provider response match_id=%s error=%s",
+                                match_id, error,
+                            )
+                    except Exception:
+                        logger.exception("Final-result recovery failed match_id=%s", match_id)
+        except Exception:
+            logger.exception("Could not enumerate stale matches for final-result recovery")
+        time.sleep(60)
+
+
 def _discover_live_matches_loop():
-    """Keep the provider poller's match list fresh without backend GET polling."""
+    """Discover live and scheduled fixtures; persist every eligible fixture locally."""
+    last_upcoming_refresh = 0.0
     while True:
         try:
             with app.test_client() as client:
                 response = client.get("/live-matches")
                 if response.status_code >= 500:
                     logger.warning("Live-match discovery returned HTTP %s", response.status_code)
+                if time.time() - last_upcoming_refresh >= 3600:
+                    upcoming = client.get("/upcoming-matches?page=1&per_page=50")
+                    if upcoming.status_code < 500:
+                        payload = upcoming.get_json(silent=True) or {}
+                        data = payload.get("data") or payload
+                        pagination = data.get("pagination") or {}
+                        total_pages = min(100, max(1, int(pagination.get("total_pages") or 1)))
+                        for page in range(2, total_pages + 1):
+                            page_response = client.get(f"/upcoming-matches?page={page}&per_page=50")
+                            if page_response.status_code >= 500:
+                                break
+                        last_upcoming_refresh = time.time()
         except Exception:
-            logger.exception("Live-match discovery failed")
+            logger.exception("Cricket fixture discovery failed")
         with cricket_main._live_match_ids_lock:
             has_live_matches = bool(cricket_main._live_match_ids)
-        # Avoid waking the provider just to rediscover an empty live feed.
         time.sleep(15 if has_live_matches else 600)
 
 
@@ -391,13 +586,14 @@ def _discover_live_matches_loop():
 if BACKGROUND_WORKER_ENABLED:
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
+    Thread(target=_recover_final_results_loop, name="final-result-recovery", daemon=True).start()
     Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
     logger.info("Dedicated live score + scorecard push worker loops enabled")
 
-if os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
-    logger.info("BigDaddy webhook mode enabled; signed score push is active")
+if _webhook_delivery_enabled() and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
+    logger.info("BigDaddy webhook mode enabled by explicit opt-in; signed score push is active")
 else:
-    logger.warning("BigDaddy webhook mode disabled: BIGDADDY_WEBHOOK_URL/SECRET not configured; provider polling remains active")
+    logger.warning("BigDaddy webhook mode disabled; set BIGDADDY_WEBHOOK_ENABLED=1 only after receiver migration and deployment")
 
 
 if __name__ == "__main__":
