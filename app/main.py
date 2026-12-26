@@ -19,7 +19,6 @@ from .scraper import (
     extract_start_time_from_match_page,
     extract_match_data,
     clean_team_name,
-    is_test_match,
 )
 
 def _team_name_is_unresolved(name):
@@ -708,12 +707,8 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Reject unrelated sports and every Test/first-class fixture before
-        # enrichment. Test matches are outside this cricket feed entirely.
-        softball_count = sum(1 for item in matches if _is_softball_match(item))
-        test_count = sum(1 for item in matches if is_test_match(item.get("title"), item))
-        matches = [item for item in matches
-                   if not _is_softball_match(item) and not is_test_match(item.get("title"), item)]
+        # Publish every provider-listed cricket format and category, including
+        # Test, first-class, and softball. Do not apply format/sport exclusions.
         matches = enrich_missing_team_metadata(matches)
         by_id = {}
         for item in matches:
@@ -722,19 +717,10 @@ def create_app():
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
-        if softball_count:
-            logger.info("Filtered %s softball entries from live feed", softball_count)
-        if test_count:
-            logger.info("Filtered %s Test/first-class entries from live feed", test_count)
-
         clean_matches = []
         for m in by_id.values():
-            # Final guard: never expose a softball event through the live feed.
-            if _is_softball_match(m):
-                continue
-            # Only return matches explicitly identified as currently in play.
-            if str(m.get('status', '')).strip().lower() != 'live':
-                continue
+            # _is_live_match_status already validates provider in-progress states;
+            # retain innings breaks, stumps, and other recognized live states.
             try:
                 clean_matches.append({
                     'id': int(m['id']),
@@ -755,7 +741,7 @@ def create_app():
     @app.route('/upcoming-matches', methods=['GET'])
     @cache_ttl(60)
     def upcoming_matches():
-        """Return supported scheduled cricket fixtures, excluding Test formats."""
+        """Return scheduled fixtures across all provider-listed formats."""
         # The homepage only contains a small "current matches" carousel. It
         # omits future fixtures (including dates later in the current month).
         # Use Cricbuzz's all-categories schedule page as the source of truth.
@@ -797,17 +783,13 @@ def create_app():
             r"\b(?:won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b",
             re.IGNORECASE
         )
-        softball_count = sum(1 for match in matches if _is_softball_match(match))
-        test_count = sum(1 for match in matches if is_test_match(match.get("title"), match))
-        matches = [match for match in matches
-                   if not _is_softball_match(match) and not is_test_match(match.get("title"), match)]
         scheduled = []
         rejected = {
             "not_upcoming": 0, "missing_datetime": 0, "missing_teams": 0,
-            "result_title": 0, "softball": softball_count, "test": test_count,
+            "result_title": 0,
         }
 
-        # Enrich only cricket fixtures; skip unrelated sports before provider lookups.
+        # Enrich every provider-listed category; do not filter by match format.
         matches = enrich_missing_team_metadata(matches)
 
         for match in matches:
