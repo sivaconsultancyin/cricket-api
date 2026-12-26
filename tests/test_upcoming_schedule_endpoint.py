@@ -140,7 +140,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
             {"id": 201, "teams": ["South Africa", "England"],
              "title": "South Africa vs England, 1st Test", "status": "live",
              "match_format": "TEST", "start_time": None},
-            {"id": 204, "teams": ["A", "B"], "title": "A vs B, First Class",
+            {"id": 204, "teams": ["Auckland", "Bengal"], "title": "Auckland vs Bengal, First Class",
              "status": "innings break", "match_format": "FIRST_CLASS", "start_time": None},
             {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B Softball",
              "status": "live", "match_format": "SOFTBALL", "start_time": None},
