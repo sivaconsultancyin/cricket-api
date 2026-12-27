@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Thread
 
 import requests
-from flask import jsonify, send_from_directory
+from flask import jsonify, request, send_from_directory
 
 from app import main as cricket_main
 from app.data_recovery import recover_match_data
@@ -32,7 +32,7 @@ def local_matches():
     if not postgres_store.database_configured():
         return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
 
-    status = str(__import__("flask").request.args.get("status", "live")).strip().lower()
+    status = str(request.args.get("status", "live")).strip().lower()
     if status == "live":
         condition = "LOWER(COALESCE(m.status, '')) LIKE '%live%' AND r.match_id IS NULL"
     elif status == "upcoming":
