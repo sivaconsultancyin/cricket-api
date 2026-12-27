@@ -479,7 +479,7 @@ def get_polled_match_detail(match_id, detailed=False):
         snapshot = _live_score_snapshots.get(normalized_id)
         fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
     if snapshot and (not detailed or any(
-        snapshot[1].get(field) for field in ("batting", "bowling", "innings")
+        snapshot[1].get(field) for field in ("batting", "bowling")
     )):
         return snapshot[0], snapshot[1], snapshot[2]
 
@@ -489,7 +489,7 @@ def get_polled_match_detail(match_id, detailed=False):
         with _live_score_snapshots_lock:
             snapshot = _live_score_snapshots.get(normalized_id)
         if snapshot and (not detailed or any(
-            snapshot[1].get(field) for field in ("batting", "bowling", "innings")
+            snapshot[1].get(field) for field in ("batting", "bowling")
         )):
             return snapshot[0], snapshot[1], snapshot[2]
 
