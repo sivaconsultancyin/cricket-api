@@ -80,7 +80,11 @@ class LegacyPlayerStatsEnrichmentTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertIsNotNone(soup)
         self.assertEqual(data["current_score"]["runs"], 25)
-        mock_json.assert_called_once_with(123, include_commentary=False)
+        mock_json.assert_called_once()
+        args, kwargs = mock_json.call_args
+        self.assertEqual(args, (123,))
+        self.assertFalse(kwargs["include_commentary"])
+        self.assertTrue(callable(kwargs.get("on_score")))
         mock_page.assert_not_called()
 
     @patch.object(main, "fetch_page")
