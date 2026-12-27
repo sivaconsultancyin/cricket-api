@@ -55,7 +55,7 @@ class SharedLiveScoreSnapshotTests(unittest.TestCase):
 
         self.assertEqual(first[1]["current_score"]["overs"], 2.4)
         self.assertEqual(second[1]["current_score"]["overs"], 2.4)
-        fetch_detail.assert_called_once_with(self.match_id)
+        fetch_detail.assert_called_once_with(self.match_id, lightweight=True)
 
     @patch("app.main.fetch_match_detail")
     @patch("app.main.get_polled_match_detail")
