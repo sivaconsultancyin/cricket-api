@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Thread
 
 import requests
+from flask import jsonify, send_from_directory
 
 from app import main as cricket_main
 from app.data_recovery import recover_match_data
@@ -18,6 +19,56 @@ from app import postgres_store
 
 logger = logging.getLogger(__name__)
 app = cricket_main.create_app()
+
+# Phone-friendly dashboard served by the same local API process.
+@app.route("/dashboard", methods=["GET"])
+def cricket_dashboard():
+    return send_from_directory(os.path.join(os.path.dirname(__file__), "frontend"), "index.html")
+
+
+@app.route("/api/local-matches", methods=["GET"])
+def local_matches():
+    """Read locally stored fixtures/results without polling Cricbuzz from the UI."""
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+
+    status = str(__import__("flask").request.args.get("status", "live")).strip().lower()
+    if status == "live":
+        condition = "LOWER(COALESCE(m.status, '')) LIKE '%live%' AND r.match_id IS NULL"
+    elif status == "upcoming":
+        condition = "(LOWER(COALESCE(m.status, '')) LIKE '%upcoming%' OR LOWER(COALESCE(m.status, '')) LIKE '%preview%' OR LOWER(COALESCE(m.status, '')) LIKE '%scheduled%')"
+    elif status == "results":
+        condition = "r.match_id IS NOT NULL"
+    else:
+        return jsonify({"success": False, "message": "status must be live, upcoming, or results"}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = postgres_store._connect()
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT m.match_id, m.tournament, m.status, m.match_date, m.format, "
+            "m.team_a, m.team_b, m.current_score, m.fixture, m.updated_at, "
+            "r.result, r.final_score, r.confirmed_at "
+            "FROM cricket_matches AS m "
+            "LEFT JOIN cricket_match_results AS r ON r.match_id = m.match_id "
+            "WHERE " + condition + " "
+            "ORDER BY COALESCE(r.confirmed_at, m.updated_at) DESC LIMIT 200"
+        )
+        columns = [item[0] for item in cursor.description]
+        matches = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return jsonify({"success": True, "data": {"matches": matches}})
+    except Exception:
+        logger.exception("Could not read local matches for dashboard")
+        return jsonify({"success": False, "message": "Could not read local PostgreSQL matches"}), 500
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if connection is not None:
+            connection.close()
+
+
 postgres_store.initialize_database()
 
 _latest_fixtures = {}
