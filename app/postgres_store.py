@@ -185,8 +185,10 @@ def _fixture_event_digest(fixture, match_id, tournament, match_date, match_forma
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def save_fixtures(fixtures, enqueue_webhook=True):
-    """Upsert fixtures locally; enqueue only publishable, changed webhook snapshots."""
+def save_fixtures(fixtures, enqueue_webhook=False):
+    """Upsert fixtures locally; webhook enqueue is opt-in and disabled in local-only mode."""
+    local_only = os.environ.get("CRICKET_LOCAL_ONLY", "0").strip().lower() in ("1", "true", "yes", "on")
+    enqueue_webhook = bool(enqueue_webhook and not local_only)
     if not database_configured():
         return 0
     rows = [row for row in (fixtures or []) if isinstance(row, dict)]
@@ -293,8 +295,10 @@ def save_fixtures(fixtures, enqueue_webhook=True):
         connection.close()
 
 def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_digest=None,
-                              live_envelope=None, scorecard_envelope=None, enqueue_webhook=True):
-    """Persist score history and webhook events atomically; duplicate polls are idempotent."""
+                              live_envelope=None, scorecard_envelope=None, enqueue_webhook=False):
+    """Persist score history locally; webhook enqueue is opt-in and disabled in local-only mode."""
+    local_only = os.environ.get("CRICKET_LOCAL_ONLY", "0").strip().lower() in ("1", "true", "yes", "on")
+    enqueue_webhook = bool(enqueue_webhook and not local_only)
     if not database_configured():
         return {"persisted": False, "sequence": 0, "queued": 0}
     match_id = str(match_id)
