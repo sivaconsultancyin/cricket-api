@@ -297,8 +297,7 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None, lightw
         if html_soup is not None:
             html_data = extract_match_data(html_soup)
             html_data["match_id"] = int(match_id)
-            if not json_data.get("batting") and html_data.get("batting"):
-                json_data["batting"] = html_data["batting"]
+            if not json_data.get("batting") and html_data.get("batting"):                json_data["batting"] = html_data["batting"]
             if not json_data.get("bowling") and html_data.get("bowling"):
                 json_data["bowling"] = html_data["bowling"]
             if not json_data.get("current_score") and html_data.get("current_score"):
@@ -597,8 +596,7 @@ def get_schedule_snapshot():
         return (_schedule_cache["soup"], list(_schedule_cache["matches"] or []),
                 _schedule_cache["error"])
 
-    # Never make health checks wait behind an upstream refresh. If another
-    # request is refreshing, serve a stale snapshot or fail this data request
+    # Never make health checks wait behind an upstream refresh. If another    # request is refreshing, serve a stale snapshot or fail this data request
     # quickly while the refresh continues.
     if not _schedule_cache_lock.acquire(blocking=False):
         if _schedule_cache["soup"] is not None:
@@ -735,7 +733,7 @@ def create_app():
         })
 
     @app.route('/live-matches', methods=['GET'])
-    @cache_ttl(10)
+    @cache_ttl(60)
     def live_matches():
         """Return all currently live matches with start times."""
         url = f"{Config.CRICBUZZ_URL}/"
@@ -898,7 +896,6 @@ def create_app():
                 )
                 return match_id, None
             return match_id, detail
-
         incomplete = [
             match for match in page_matches
             if len(match.get("teams") or []) < 2 or not match.get("start_time")
@@ -1197,8 +1194,7 @@ def create_app():
             'update': data.get('status', 'Data Not Found'),
             'livescore': livescore,
             'runrate': runrate_str,
-            'batterone': batter_one.get('name', 'Data Not Found'),
-            'batsmanonerun': str(batter_one.get('runs', 'Data Not Found')),
+            'batterone': batter_one.get('name', 'Data Not Found'),            'batsmanonerun': str(batter_one.get('runs', 'Data Not Found')),
             'batsmanoneball': f"({batter_one.get('balls', 'Data Not Found')})" if batter_one.get('balls') is not None else 'Data Not Found',
             'batsmanonesr': str(batter_one.get('sr', 'Data Not Found')),
             'battertwo': batter_two.get('name', 'Data Not Found'),
