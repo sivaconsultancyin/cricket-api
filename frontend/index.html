@@ -67,9 +67,14 @@ function tableRows(title,arr,cols){
 if(!Array.isArray(arr)||!arr.length)return '';
 return '<div class="section"><h3>'+esc(title)+'</h3><table><thead><tr>'+cols.map(function(c){return '<th>'+esc(c[0])+'</th>'}).join('')+'</tr></thead><tbody>'+arr.map(function(row){return '<tr>'+cols.map(function(c){return '<td>'+esc(row[c[1]]==null?'—':row[c[1]])+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>';
 }
-function openMatch(id){
-$('feed').classList.add('hide');$('detail').classList.add('show');$('detailTitle').textContent='Loading match…';$('detailBody').innerHTML='<div class="empty">Fetching scorecard…</div>';
-Promise.all([fetch('/matches/'+encodeURIComponent(id)+'/live').then(function(r){return r.json()}),fetch('/matches/'+encodeURIComponent(id)+'/score').then(function(r){return r.json()})]).then(function(res){
+var detailMatchId=null,detailLoading=false,detailRequestVersion=0;
+function refreshDetail(id,showLoading){
+if(!id||detailLoading)return;
+detailLoading=true;
+var requestVersion=++detailRequestVersion;
+if(showLoading)$('detailBody').innerHTML='<div class="empty">Fetching scorecard…</div>';
+Promise.all([fetch('/matches/'+encodeURIComponent(id)+'/live',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('Live HTTP '+r.status);return r.json()}),fetch('/matches/'+encodeURIComponent(id)+'/score',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('Scorecard HTTP '+r.status);return r.json()})]).then(function(res){
+if(requestVersion!==detailRequestVersion||detailMatchId!==id)return;
 var live=res[0].data||{},full=res[1].data||{},title=full.title||live.title||'Match '+id;
 $('detailTitle').textContent=title;
 var s=full.current_score||live.current_score||{},sc=scoreText({current_score:s});
@@ -78,11 +83,16 @@ var innings=(full.innings||[]).map(function(x){return {innings:x.innings_number|
 var html=hero+tableRows('Innings',innings,[['Inn.','innings'],['Team','team'],['Score','score'],['Overs','overs']])+tableRows('Batting',full.batting||[],[['Batter','name'],['Runs','runs'],['Balls','balls'],['4s','fours'],['6s','sixes'],['SR','sr']])+tableRows('Bowling',full.bowling||[],[['Bowler','name'],['O','overs'],['M','maidens'],['R','runs'],['W','wickets'],['Econ','econ']]);
 if(full.scorecard_message)html+='<div class="empty">'+esc(full.scorecard_message)+'</div>';
 $('detailBody').innerHTML=html;
-}).catch(function(e){$('detailBody').innerHTML='<div class="error">Could not load scorecard: '+esc(e.message)+'</div>'});
+}).catch(function(e){if(detailMatchId===id)$('detailBody').innerHTML='<div class="error">Could not refresh scorecard: '+esc(e.message)+'</div>'}).then(function(){detailLoading=false});
 }
-$('back').addEventListener('click',function(){$('detail').classList.remove('show');$('feed').classList.remove('hide');load()});
+function openMatch(id){
+detailMatchId=String(id);detailRequestVersion++;
+$('feed').classList.add('hide');$('detail').classList.add('show');$('detailTitle').textContent='Loading match…';
+refreshDetail(detailMatchId,true);
+}
+$('back').addEventListener('click',function(){detailMatchId=null;detailRequestVersion++;$('detail').classList.remove('show');$('feed').classList.remove('hide');load()});
 Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(b){b.addEventListener('click',function(){activeTab=b.getAttribute('data-tab');document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});load()})});
 $('refresh').addEventListener('click',load);$('search').addEventListener('input',render);
-load();timer=setInterval(function(){if(!$('detail').classList.contains('show'))load()},5000);
+load();timer=setInterval(function(){if($('detail').classList.contains('show'))refreshDetail(detailMatchId,false);else load()},5000);
 })();
 </script></body></html>
