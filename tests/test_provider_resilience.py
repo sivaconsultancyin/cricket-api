@@ -55,6 +55,29 @@ class ProviderResilienceTests(unittest.TestCase):
         self.assertIn("https://www.cricbuzz.com/api/mcenter/scorecard/179221", requested_urls)
         self.assertIn("https://www.cricbuzz.com/api/mcenter/comm/179221", requested_urls)
         mock_parse.assert_called_once_with(179221, scorecard_payload, scorecard_payload)
+
+    @patch.object(scraper, "parse_cricbuzz_json", return_value={
+        "title": "A vs B", "current_score": {"runs": 12, "wickets": 0, "overs": 1.2}
+    })
+    @patch.object(scraper, "fetch_json")
+    def test_lightweight_live_score_fetches_only_scorecard_json(self, mock_fetch, mock_parse):
+        payload = {"matchHeader": {"matchDescription": "A vs B"}}
+        mock_fetch.return_value = (payload, None)
+        early_score = {"title": "A vs B", "current_score": {"runs": 12, "wickets": 0, "overs": 1.2}}
+        published = []
+
+        data, error = scraper.fetch_cricbuzz_match_json(
+            179221, on_score=published.append, include_commentary=False
+        )
+
+        self.assertIsNone(error)
+        self.assertEqual(data, early_score)
+        self.assertEqual(published, [early_score])
+        mock_fetch.assert_called_once_with(
+            "https://www.cricbuzz.com/api/mcenter/scorecard/179221"
+        )
+        mock_parse.assert_called_once_with(179221, payload, payload)
+
     @patch.object(scraper.time, "sleep")
     @patch.object(scraper.requests, "get")
     def test_fetch_json_retries_empty_response_then_recovers(self, mock_get, _sleep):
