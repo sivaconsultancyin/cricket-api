@@ -615,8 +615,6 @@ def _discover_live_matches_loop():
                 if time.time() - last_upcoming_refresh >= 3600:
                     upcoming = client.get("/upcoming-matches?page=1&per_page=50")
                     if upcoming.status_code < 500:
-                        payload = upcoming.get_json(silent=True) or {}
-                        data = payload.get("data") or payload
                         # One request loads the shared all-series snapshot.
                         # The WSGI snapshot hook persists the complete fixture set
                         # locally; fetching every API page here only revalidated
