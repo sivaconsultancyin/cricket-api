@@ -9,6 +9,7 @@ from flask_cors import CORS
 from markupsafe import escape
 
 from .config import Config
+from . import postgres_store
 from .utils import setup_logging, success_response, error_response, json_error_response
 from .scraper import (
     fetch_page,
@@ -463,47 +464,68 @@ def set_live_match_ids(match_ids):
 
 
 def get_polled_match_detail(match_id, detailed=False):
-    """Return one shared score snapshot to every endpoint for a match.
+    """Return a shared score snapshot, preferring saved PostgreSQL data for finals.
 
-    Cache the first synchronous fetch as well as background-poller refreshes.
-    This prevents the live, scorecard, and legacy routes from independently
-    scraping Cricbuzz and returning different balls/overs for the same poll.
+    Completed matches are never sent to the live scraper. For live matches, a
+    provider failure falls back to the last durable local score snapshot.
     """
     normalized_id = int(match_id)
+    saved = None
+    if postgres_store.database_configured():
+        try:
+            saved = postgres_store.get_match_score(normalized_id)
+        except Exception:
+            logger.exception("Could not read saved PostgreSQL score match_id=%s", normalized_id)
+
     with _live_match_ids_lock:
         is_live = normalized_id in _live_match_ids
+
+    # A completed/non-live match is a read-only local lookup. Do not ask the
+    # provider to serve a live endpoint for a fixture that left the live feed.
     if not is_live:
+        if saved and saved.get("title"):
+            return {}, saved, None
         return None, None, "match_not_live"
 
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
         fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
     if snapshot and (not detailed or any(
-        snapshot[1].get(field) for field in ("batting", "bowling")
+        snapshot[1].get(field) for field in ("batting", "bowling", "innings")
     )):
         return snapshot[0], snapshot[1], snapshot[2]
 
-    # Single-flight the initial cache miss per match. Requests for different    # matches remain independent and the global snapshot lock is never held
-    # while waiting on Cricbuzz.
+    # Single-flight the initial cache miss per match.
     with fetch_lock:
         with _live_score_snapshots_lock:
             snapshot = _live_score_snapshots.get(normalized_id)
         if snapshot and (not detailed or any(
-            snapshot[1].get(field) for field in ("batting", "bowling")
+            snapshot[1].get(field) for field in ("batting", "bowling", "innings")
         )):
             return snapshot[0], snapshot[1], snapshot[2]
 
         with _live_match_ids_lock:
             is_live = normalized_id in _live_match_ids
         if not is_live:
+            if saved and saved.get("title"):
+                return {}, saved, None
             return None, None, "match_not_live"
+
         result = fetch_match_detail(normalized_id, lightweight=not detailed)
         soup, data, error = result
         if soup is not None and data:
             with _live_score_snapshots_lock:
                 _live_score_snapshots[normalized_id] = (soup, data, error, time.monotonic())
-        return result
+            return result
 
+        # Keep the last known local score visible during provider outages.
+        if saved and saved.get("title"):
+            logger.warning(
+                "Provider score unavailable; serving saved PostgreSQL score match_id=%s error=%s",
+                normalized_id, error,
+            )
+            return {}, saved, None
+        return result
 
 def _live_score_poll_loop():
     last_heartbeat = 0.0
