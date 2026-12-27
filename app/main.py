@@ -238,8 +238,8 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     return matches
 
 
-def fetch_match_detail(match_id, include_start_time=False, on_score=None):
-    """Prefer Cricbuzz JSON and enrich missing player rows from match-centre HTML.
+def fetch_match_detail(match_id, include_start_time=False, on_score=None, lightweight=False):
+    """Fetch a compact score snapshot for polling or a fully enriched scorecard on demand.
 
     Cricbuzz's scorecard JSON can contain the innings total while omitting the
     batsmen/bowler tables. Returning that partial response immediately made the
@@ -247,10 +247,17 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
     names and figures even though the HTML scorecard still exposed them.
     """
     if callable(on_score):
-        json_data, json_error = fetch_cricbuzz_match_json(match_id, on_score=on_score)
+        json_data, json_error = fetch_cricbuzz_match_json(
+            match_id, on_score=on_score, include_commentary=not lightweight
+        )
     else:
-        json_data, json_error = fetch_cricbuzz_match_json(match_id)
+        json_data, json_error = fetch_cricbuzz_match_json(
+            match_id, include_commentary=not lightweight
+        )
     if json_data and json_data.get("title"):
+        if lightweight:
+            from bs4 import BeautifulSoup
+            return BeautifulSoup("<html></html>", "lxml"), json_data, None
         needs_player_enrichment = (
             not json_data.get("batting") or not json_data.get("bowling")
         )
@@ -322,6 +329,11 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
         # from JSON plus any missing HTML scorecard fields.
         from bs4 import BeautifulSoup
         return BeautifulSoup("<html></html>", "lxml"), json_data, None
+
+    # Lightweight live polling never falls back to HTML: retain the last good
+    # in-memory score and retry the primary JSON on the next poll instead.
+    if lightweight:
+        return None, None, json_error or "scorecard_unavailable"
 
     # Keep HTML as a last-resort compatibility path, but cap it at two
     # variants. Four sequential page requests can stall a live poll for ~40s.
@@ -450,7 +462,7 @@ def set_live_match_ids(match_ids):
         _poller_wakeup.set()
 
 
-def get_polled_match_detail(match_id):
+def get_polled_match_detail(match_id, detailed=False):
     """Return one shared score snapshot to every endpoint for a match.
 
     Cache the first synchronous fetch as well as background-poller refreshes.
@@ -466,7 +478,9 @@ def get_polled_match_detail(match_id):
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
         fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
-    if snapshot:
+    if snapshot and (not detailed or any(
+        snapshot[1].get(field) for field in ("batting", "bowling", "innings")
+    )):
         return snapshot[0], snapshot[1], snapshot[2]
 
     # Single-flight the initial cache miss per match. Requests for different    # matches remain independent and the global snapshot lock is never held
@@ -474,14 +488,16 @@ def get_polled_match_detail(match_id):
     with fetch_lock:
         with _live_score_snapshots_lock:
             snapshot = _live_score_snapshots.get(normalized_id)
-        if snapshot:
+        if snapshot and (not detailed or any(
+            snapshot[1].get(field) for field in ("batting", "bowling", "innings")
+        )):
             return snapshot[0], snapshot[1], snapshot[2]
 
         with _live_match_ids_lock:
             is_live = normalized_id in _live_match_ids
         if not is_live:
             return None, None, "match_not_live"
-        result = fetch_match_detail(normalized_id)
+        result = fetch_match_detail(normalized_id, lightweight=not detailed)
         soup, data, error = result
         if soup is not None and data:
             with _live_score_snapshots_lock:
@@ -511,7 +527,7 @@ def _live_score_poll_loop():
 
         def refresh_match(match_id):
             try:
-                soup, data, error = fetch_match_detail(match_id)
+                soup, data, error = fetch_match_detail(match_id, lightweight=True)
                 if soup is not None and data:
                     with _live_score_snapshots_lock:
                         _live_score_snapshots[match_id] = (soup, data, error, time.monotonic())
@@ -977,7 +993,7 @@ def create_app():
     @app.route('/matches/<int:match_id>/score', methods=['GET'])
     def match_score(match_id):
         """Return the complete scorecard, including every innings and player row."""
-        soup, data, error = get_polled_match_detail(match_id)
+        soup, data, error = get_polled_match_detail(match_id, detailed=True)
         if soup is None or not data or not data.get('title'):
             if error == "timeout":
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')
