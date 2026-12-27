@@ -19,6 +19,8 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 |----------|--------|-------------|
 | `/` | GET | API information and available endpoints. |
 | `/health` | GET | Health check with uptime and version. |
+| `/dashboard` | GET | Mobile-friendly local dashboard for Live, Upcoming, and Results. |
+| `/api/local-matches?status=live` | GET | Read locally stored matches without extra Cricbuzz requests. `status` supports `live`, `upcoming`, and `results`. |
 | `/live-matches` | GET | Returns currently live matches across provider formats. |
 | `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures across provider formats with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
 | `/matches/{id}/live` | GET | Compact live summary with current score, run rate, current batter/bowler rows, latest ball commentary, estimated chase probability, and probability graph points where provider ball data is available. |
@@ -154,7 +156,7 @@ Start the service:
 bash .termux/run.sh
 ```
 
-The run script starts local PostgreSQL and the Flask API/worker. PostgreSQL
+Open `http://127.0.0.1:5000/dashboard` in your Android browser to view the local dashboard. It reads the local PostgreSQL database and does not make browser-side Cricbuzz requests. The run script starts local PostgreSQL and the Flask API/worker. PostgreSQL
 initializes its schema automatically. The service refuses to start in Termux
 mode if `DATABASE_URL` is missing or the database is unavailable. Keep Android
 battery optimization disabled for Termux and use a Termux wakelock while the
