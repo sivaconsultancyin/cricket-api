@@ -695,7 +695,7 @@ def _card_team_names(card):
 
 
 def is_test_match(title, metadata=None):
-    """Return True for Test/first-class formats that this API must not publish."""
+    """Identify Test labels in provider metadata; Test fixtures remain publishable."""
     parts = [title or ""]
     if isinstance(metadata, dict):
         for key in ("matchFormat", "match_format", "format", "matchType", "match_type", "matchDesc", "match_desc", "seriesName", "series_name", "matchDescription", "match_description"):
