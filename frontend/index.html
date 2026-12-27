@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101827"><title>Cricket Live Dashboard</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#121d2e;--panel2:#18263a;--line:#26364d;--muted:#9aabc1;--text:#f4f7fb;--gold:#e8bd62;--green:#36d399;--red:#fb7185}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:20px 16px 14px;background:linear-gradient(135deg,#17283c,#101827);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.top{max-width:900px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-size:19px;font-weight:800;letter-spacing:.2px}.brand span{color:var(--gold)}.health{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:7px}.dot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block}
+main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-bottom:14px}.tab{flex:1;border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:11px 8px;border-radius:12px;font-weight:700}.tab.active{background:var(--gold);border-color:var(--gold);color:#172033}
+.tools{display:flex;gap:8px;margin-bottom:14px}.tools input{min-width:0;flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:12px;border-radius:11px;font-size:14px}.tools button,.back{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:10px 13px;border-radius:11px}
+.meta{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:8px 2px 12px}.list{display:grid;gap:10px}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px}.cardhead{display:flex;justify-content:space-between;gap:8px;align-items:center}.tag{font-size:10px;letter-spacing:.7px;text-transform:uppercase;color:var(--gold);font-weight:800}.live{color:var(--red)}.teams{font-weight:750;font-size:16px;margin:12px 0 7px;line-height:1.35}.score{font-size:14px;color:#dce6f4}.sub{font-size:12px;color:var(--muted);margin-top:8px}.open{margin-top:12px;width:100%;border:1px solid #41536c;background:#1b2c42;color:#fff;border-radius:10px;padding:10px;font-weight:700}
+.empty,.error{background:var(--panel);border:1px dashed var(--line);padding:22px;text-align:center;border-radius:14px;color:var(--muted)}.error{color:#fda4af}
+.detail{display:none}.detail.show{display:block}.feed.hide{display:none}.detailtitle{font-size:19px;font-weight:800;margin:14px 0}.scorehero{background:linear-gradient(135deg,#20334b,#152237);border:1px solid var(--line);border-radius:15px;padding:16px;margin:12px 0}.bigscore{font-size:25px;font-weight:850;color:var(--gold);margin:6px 0}.section{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;margin:10px 0;overflow:auto}.section h3{font-size:14px;margin:0 0 10px;color:var(--gold)}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}td,th{text-align:left;padding:8px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:650}.foot{text-align:center;color:#70839c;font-size:11px;padding:24px 0}
+@media(min-width:650px){.list{grid-template-columns:1fr 1fr}.card{min-height:160px}}
+</style></head>
+<body>
+<header><div class="top"><div class="brand">CRICKET <span>LIVE</span></div><div class="health"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div></div></header>
+<main>
+<section class="feed" id="feed">
+<div class="tabs"><button class="tab active" data-tab="live">● Live</button><button class="tab" data-tab="upcoming">Upcoming</button><button class="tab" data-tab="results">Results</button></div>
+<div class="tools"><input id="search" placeholder="Search team or match…" autocomplete="off"><button id="refresh">Refresh</button></div>
+<div class="meta"><span id="count">Loading matches…</span><span id="updated">Local database</span></div>
+<div class="list" id="matches"></div>
+</section>
+<section class="detail" id="detail"><button class="back" id="back">← Back to matches</button><div class="detailtitle" id="detailTitle">Match details</div><div id="detailBody"></div></section>
+<div class="foot">Cricbuzz → Termux Cricket API → Local PostgreSQL · No BigDaddy push</div>
+</main>
+<script>
+(function(){
+var activeTab='live',cache=[],timer=null;
+var $=function(id){return document.getElementById(id)};
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function teamsOf(m){var f=m.fixture||{};var a=m.team_a||((f.teams||[])[0])||'Team A';var b=m.team_b||((f.teams||[])[1])||'Team B';return [a,b]}
+function titleOf(m){var f=m.fixture||{};return f.title||[teamsOf(m)[0],teamsOf(m)[1]].join(' vs ')}
+function scoreText(m){var s=m.current_score||{};if(typeof s==='string')return s;var team=s.team||s.batting_team||'';var runs=s.runs!=null?s.runs:s.total_runs;var wk=s.wickets!=null?s.wickets:s.total_wickets;var ov=s.overs!=null?s.overs:s.overs_completed;if(runs==null)return '';return (team?team+' · ':'')+runs+'/'+(wk==null?'–':wk)+(ov!=null?' ('+ov+')':'')}
+function dateText(m){return m.match_date||((m.fixture||{}).match_date)||((m.fixture||{}).start_time)||''}
+function render(){
+var q=$('search').value.trim().toLowerCase();
+var rows=cache.filter(function(m){return !q||(titleOf(m)+' '+teamsOf(m).join(' ')).toLowerCase().indexOf(q)>=0});
+$('count').textContent=rows.length+' matches';
+if(!rows.length){$('matches').innerHTML='<div class="empty">No '+esc(activeTab)+' matches saved locally yet.</div>';return}
+$('matches').innerHTML=rows.map(function(m){
+var teams=teamsOf(m),score=scoreText(m),status=m.status||activeTab;
+return '<article class="card"><div class="cardhead"><span class="tag">'+esc(m.format||((m.fixture||{}).match_format)||'Cricket')+'</span><span class="tag '+(activeTab==='live'?'live':'')+'">'+esc(status)+'</span></div><div class="teams">'+esc(teams[0])+' <span style="color:#8295ad">vs</span> '+esc(teams[1])+'</div><div class="score">'+(score?esc(score):esc(titleOf(m)))+'</div><div class="sub">'+esc(m.tournament||'')+(dateText(m)?' · '+esc(dateText(m)):'')+'</div><button class="open" data-id="'+esc(m.match_id)+'">View scorecard →</button></article>';
+}).join('');
+Array.prototype.forEach.call(document.querySelectorAll('.open'),function(b){b.addEventListener('click',function(){openMatch(b.getAttribute('data-id'))})});
+}
+function load(){
+$('count').textContent='Loading…';
+fetch('/api/local-matches?status='+activeTab,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
+if(!j.success)throw new Error(j.message||'Could not load local matches');
+cache=(j.data&&j.data.matches)||[];render();$('updated').textContent='Updated '+new Date().toLocaleTimeString();$('healthText').textContent='API connected';$('healthDot').style.background='var(--green)';
+}).catch(function(e){$('matches').innerHTML='<div class="error">Could not load local data: '+esc(e.message)+'<br>Check that the Termux API is running.</div>';$('healthText').textContent='API unavailable';$('healthDot').style.background='var(--red)'});
+}
+function tableRows(title,arr,cols){
+if(!Array.isArray(arr)||!arr.length)return '';
+return '<div class="section"><h3>'+esc(title)+'</h3><table><thead><tr>'+cols.map(function(c){return '<th>'+esc(c[0])+'</th>'}).join('')+'</tr></thead><tbody>'+arr.map(function(row){return '<tr>'+cols.map(function(c){return '<td>'+esc(row[c[1]]==null?'—':row[c[1]])+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table></div>';
+}
+function openMatch(id){
+$('feed').classList.add('hide');$('detail').classList.add('show');$('detailTitle').textContent='Loading match…';$('detailBody').innerHTML='<div class="empty">Fetching scorecard…</div>';
+Promise.all([fetch('/matches/'+encodeURIComponent(id)+'/live').then(function(r){return r.json()}),fetch('/matches/'+encodeURIComponent(id)+'/score').then(function(r){return r.json()})]).then(function(res){
+var live=res[0].data||{},full=res[1].data||{},title=full.title||live.title||'Match '+id;
+$('detailTitle').textContent=title;
+var s=full.current_score||live.current_score||{},sc=scoreText({current_score:s});
+var hero='<div class="scorehero"><div class="tag">'+esc(full.status||live.status||'Match')+' · '+esc(full.match_format||live.match_format||'')+'</div><div class="bigscore">'+esc(sc||'Score unavailable')+'</div><div class="sub">Run rate: '+esc(full.run_rate||live.run_rate||'—')+' · Win probability: '+esc(full.win_probability==null?'—':full.win_probability)+'</div></div>';
+var innings=(full.innings||[]).map(function(x){return {innings:x.innings_number||'',team:x.batting_team||'',score:(x.runs==null?'—':x.runs)+'/'+(x.wickets==null?'—':x.wickets),overs:x.overs||''}});
+var html=hero+tableRows('Innings',innings,[['Inn.','innings'],['Team','team'],['Score','score'],['Overs','overs']])+tableRows('Batting',full.batting||[],[['Batter','name'],['Runs','runs'],['Balls','balls'],['4s','fours'],['6s','sixes'],['SR','sr']])+tableRows('Bowling',full.bowling||[],[['Bowler','name'],['O','overs'],['M','maidens'],['R','runs'],['W','wickets'],['Econ','econ']]);
+if(full.scorecard_message)html+='<div class="empty">'+esc(full.scorecard_message)+'</div>';
+$('detailBody').innerHTML=html;
+}).catch(function(e){$('detailBody').innerHTML='<div class="error">Could not load scorecard: '+esc(e.message)+'</div>'});
+}
+$('back').addEventListener('click',function(){$('detail').classList.remove('show');$('feed').classList.remove('hide');load()});
+Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(b){b.addEventListener('click',function(){activeTab=b.getAttribute('data-tab');document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});load()})});
+$('refresh').addEventListener('click',load);$('search').addEventListener('input',render);
+load();timer=setInterval(function(){if(!$('detail').classList.contains('show'))load()},5000);
+})();
+</script></body></html>
