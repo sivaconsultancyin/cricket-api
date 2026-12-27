@@ -156,12 +156,24 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     chunk_size = max(1, int(batch_size))
     for offset in range(0, len(candidates), chunk_size):
         chunk = candidates[offset:offset + chunk_size]
-        with ThreadPoolExecutor(max_workers=min(3, len(chunk))) as executor:
-            futures = [executor.submit(enrich, candidate) for candidate in chunk]
-            for future in as_completed(futures):
-                match_id, teams, detail = future.result()
-                if teams:
-                    enriched[match_id] = (teams, detail)
+        try:
+            with ThreadPoolExecutor(max_workers=min(3, len(chunk))) as executor:
+                futures = [executor.submit(enrich, candidate) for candidate in chunk]
+                for future in as_completed(futures):
+                    match_id, teams, detail = future.result()
+                    if teams:
+                        enriched[match_id] = (teams, detail)
+        except RuntimeError as exc:
+            # During interpreter shutdown a daemonized poller may still be
+            # finishing a request after ThreadPoolExecutor has been closed.
+            # Metadata verification is best-effort; never fail the match feed.
+            if "cannot schedule new futures after" not in str(exc):
+                raise
+            logger.warning(
+                "Skipping remaining team metadata enrichment during shutdown: %s",
+                exc,
+            )
+            break
 
     for match_id, match in candidates:
         resolved = enriched.get(match_id)
@@ -707,8 +719,10 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Keep every provider-listed match, including Test, first-class, and softball.
-        matches = enrich_missing_team_metadata(matches)
+        # Publish every provider-listed cricket format and category, including
+        # Test, first-class, and softball. Do not perform match-facts lookups
+        # during the live-feed request: provider team labels are already supplied,
+        # and enrichment adds latency and another upstream failure point.
         by_id = {}
         for item in matches:
             try:
@@ -718,7 +732,8 @@ def create_app():
                 continue
         clean_matches = []
         for m in by_id.values():
-            # Include every explicit in-progress state (including stumps and innings break).
+            # _is_live_match_status already validates provider in-progress states;
+            # retain innings breaks, stumps, and other recognized live states.
             try:
                 clean_matches.append({
                     'id': int(m['id']),
@@ -739,7 +754,7 @@ def create_app():
     @app.route('/upcoming-matches', methods=['GET'])
     @cache_ttl(60)
     def upcoming_matches():
-        """Return scheduled fixtures across all formats and sports categories."""
+        """Return scheduled fixtures across all provider-listed formats."""
         # The homepage only contains a small "current matches" carousel. It
         # omits future fixtures (including dates later in the current month).
         # Use Cricbuzz's all-categories schedule page as the source of truth.
@@ -787,9 +802,9 @@ def create_app():
             "result_title": 0,
         }
 
-        # Enrich fixtures from every listed match format and sport category.
-        matches = enrich_missing_team_metadata(matches)
-
+        # Validate schedule data as supplied. Avoid per-fixture match-facts
+        # requests here: incomplete fixtures remain safely excluded rather than
+        # blocking the entire feed on slow upstream metadata calls.
         for match in matches:
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
