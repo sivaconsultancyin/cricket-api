@@ -541,6 +541,7 @@ def fetch_cricbuzz_match_json(match_id, on_score=None, include_commentary=True):
         logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
+    early_data = None
     if callable(on_score):
         early_data = parse_cricbuzz_json(match_id, scorecard, scorecard)
         if early_data and early_data.get("title"):
@@ -548,6 +549,12 @@ def fetch_cricbuzz_match_json(match_id, on_score=None, include_commentary=True):
                 on_score(early_data)
             except Exception:
                 logger.exception("Early live-score callback failed match_id=%s", match_id)
+
+    # With commentary disabled, the early parse is already the complete
+    # lightweight snapshot; do not parse the same scorecard a second time.
+    if not include_commentary and early_data and early_data.get("title"):
+        logger.info("Match %s lightweight scorecard JSON parsed", match_id)
+        return early_data, None
 
     # The 3-second live poll needs only scorecard JSON. Commentary is fetched
     # on demand with the full scorecard, not on every live-score refresh.
