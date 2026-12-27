@@ -69,7 +69,7 @@ def _is_first_class_fixture(match):
     if match_format in {"first_class", "four_day", "firstclass", "fourday"}:
         return True
     title = " ".join(str(match.get(key) or "") for key in ("title", "series", "series_name", "tournament"))
-    return bool(re.search(r"\\b(first[- ]class|four[- ]day)\\b", title, re.I))
+    return bool(re.search(r"\b(first[- ]class|four[- ]day)\b", title, re.I))
 
 
 def _is_live_match_status(status):
