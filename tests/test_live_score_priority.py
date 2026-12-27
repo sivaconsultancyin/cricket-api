@@ -7,6 +7,13 @@ import wsgi
 
 class LiveScorePriorityTests(unittest.TestCase):
     def setUp(self):
+        # These tests exercise the in-memory queue. Keep them independent of a
+        # developer's local DATABASE_URL and any durable outbox rows.
+        self._database_configured_patcher = patch.object(
+            wsgi.postgres_store, "database_configured", return_value=False
+        )
+        self._database_configured_patcher.start()
+        self.addCleanup(self._database_configured_patcher.stop)
         with wsgi._webhook_queue_lock:
             wsgi._pending_webhooks.clear()
             wsgi._last_pushed_hashes.clear()
