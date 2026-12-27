@@ -7,6 +7,15 @@ from app import main
 
 
 class LegacyPlayerStatsEnrichmentTests(unittest.TestCase):
+    def setUp(self):
+        # fetch_match_detail is wrapped by wsgi when its worker is imported;
+        # these parser tests must not write into a local PostgreSQL database.
+        self._database_configured_patcher = patch(
+            "wsgi.postgres_store.database_configured", return_value=False
+        )
+        self._database_configured_patcher.start()
+        self.addCleanup(self._database_configured_patcher.stop)
+
     @patch.object(main, "extract_match_data")
     @patch.object(main, "fetch_page")
     @patch.object(main, "fetch_cricbuzz_match_json")
