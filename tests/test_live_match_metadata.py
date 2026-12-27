@@ -137,7 +137,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["status"], "Live")
         self.assertEqual(matches[0]["match_format"], "TEST")
 
-    def test_first_class_match_is_included_and_format_is_preserved(self):
+    def test_first_class_match_is_excluded_from_live_feed(self):
         payload = {
             "matchInfo": {
                 "matchId": 98766,
@@ -154,8 +154,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
         </div>
         """
         matches = extract_live_matches(BeautifulSoup(html, "lxml"))
-        self.assertEqual(len(matches), 1)
-        self.assertEqual(matches[0]["match_format"], "FIRST_CLASS")
+        self.assertEqual(matches, [])
 
 
     def test_extracts_teams_from_provider_match_title_when_card_nodes_are_missing(self):
