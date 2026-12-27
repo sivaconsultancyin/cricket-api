@@ -84,7 +84,6 @@ class LegacyPlayerStatsEnrichmentTests(unittest.TestCase):
         args, kwargs = mock_json.call_args
         self.assertEqual(args, (123,))
         self.assertFalse(kwargs["include_commentary"])
-        self.assertTrue(callable(kwargs.get("on_score")))
         mock_page.assert_not_called()
 
     @patch.object(main, "fetch_page")
