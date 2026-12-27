@@ -477,12 +477,19 @@ def get_polled_match_detail(match_id, detailed=False):
         except Exception:
             logger.exception("Could not read saved PostgreSQL score match_id=%s", normalized_id)
 
+    saved_status = str((saved or {}).get("status") or "").strip()
+    saved_is_final = bool(re.search(
+        r"\\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\\s+result)\\b",
+        saved_status,
+        re.IGNORECASE,
+    ))
+
     with _live_match_ids_lock:
         is_live = normalized_id in _live_match_ids
 
     # A completed/non-live match is a read-only local lookup. Do not ask the
     # provider to serve a live endpoint for a fixture that left the live feed.
-    if not is_live:
+    if saved_is_final or not is_live:
         if saved and saved.get("title"):
             return {}, saved, None
         return None, None, "match_not_live"
