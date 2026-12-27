@@ -58,6 +58,20 @@ def _is_softball_match(match):
     )
 
 
+def _is_first_class_fixture(match):
+    """Exclude first-class/four-day fixtures while retaining Test and softball."""
+    if not isinstance(match, dict):
+        return False
+    match_format = re.sub(
+        r"[^a-z0-9]+", "_",
+        str(match.get("match_format") or match.get("format") or "").strip().casefold(),
+    ).strip("_")
+    if match_format in {"first_class", "four_day", "firstclass", "fourday"}:
+        return True
+    title = " ".join(str(match.get(key) or "") for key in ("title", "series", "series_name", "tournament"))
+    return bool(re.search(r"\\b(first[- ]class|four[- ]day)\\b", title, re.I))
+
+
 def _is_live_match_status(status):
     """Accept only explicit in-progress provider states for scorecard work."""
     value = re.sub(r"\s+", " ", str(status or "")).strip().casefold()
@@ -726,7 +740,7 @@ def create_app():
         by_id = {}
         for item in matches:
             try:
-                if _is_live_match_status(item.get("status")):
+                if not _is_first_class_fixture(item) and _is_live_match_status(item.get("status")):
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
@@ -806,6 +820,8 @@ def create_app():
         # requests here: incomplete fixtures remain safely excluded rather than
         # blocking the entire feed on slow upstream metadata calls.
         for match in matches:
+            if _is_first_class_fixture(match):
+                continue
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
                 continue
