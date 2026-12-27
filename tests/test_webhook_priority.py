@@ -94,6 +94,20 @@ class WebhookPriorityTests(unittest.TestCase):
         self.assertNotIn("empty-match:live_score", wsgi._pending_webhooks)
         self.assertNotIn("empty-match:scorecard", wsgi._pending_webhooks)
 
+    @patch.object(wsgi.postgres_store, "database_configured", return_value=False)
+    @patch.object(wsgi.requests, "post", return_value=_Response())
+    def test_live_score_is_delivered_before_scorecard(self, post, _database_configured):
+        score = {
+            "status": "Live", "runs": 101, "wickets": 2, "overs": "12.3",
+            "batting": [{"name": "Batter", "runs": 40}],
+            "bowling": [{"name": "Bowler", "overs": "3.0"}],
+        }
+        self.assertTrue(wsgi._queue_live_score_payload("match-1", score))
+        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
+        self.assertEqual(self._event_from_call(post.call_args_list[0]), "live_score")
+        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
+        self.assertEqual(self._event_from_call(post.call_args_list[1]), "scorecard")
+
     @patch.object(wsgi.requests, "post", return_value=_Response())
     def test_scorecard_metadata_changes_do_not_duplicate_same_live_score(self, post):
         score = {"status": "Live", "runs": 100, "wickets": 2, "overs": "12.3"}
@@ -108,19 +122,6 @@ class WebhookPriorityTests(unittest.TestCase):
         self.assertNotIn("stable-match:live_score", wsgi._pending_webhooks)
         self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 0)
         self.assertEqual(post.call_count, 1)
-
-    @patch.object(wsgi.requests, "post", return_value=_Response())
-    def test_live_score_is_delivered_before_scorecard(self, post):
-        score = {
-            "status": "Live", "runs": 101, "wickets": 2, "overs": "12.3",
-            "batting": [{"name": "Batter", "runs": 40}],
-            "bowling": [{"name": "Bowler", "overs": "3.0"}],
-        }
-        self.assertTrue(wsgi._queue_live_score_payload("match-1", score))
-        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
-        self.assertEqual(self._event_from_call(post.call_args_list[0]), "live_score")
-        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
-        self.assertEqual(self._event_from_call(post.call_args_list[1]), "scorecard")
 
     @patch.object(wsgi.requests, "post", return_value=_Response())
     def test_extras_only_scorecard_is_not_dropped(self, post):
