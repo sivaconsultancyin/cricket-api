@@ -80,6 +80,10 @@ def test_format_detection_does_not_leak_neighbouring_test_badges():
         "Regional Softball League",
         {"sport": "Softball"},
     ) == "SOFTBALL"
+    assert extract_match_format(
+        "Team A vs Team B",
+        {"seriesName": "Ranji Trophy"},
+    ) == "FIRST_CLASS"
 
 
 def test_publishes_test_and_softball_but_excludes_first_class():
