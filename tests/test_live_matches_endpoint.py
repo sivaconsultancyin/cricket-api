@@ -96,7 +96,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.get_json(), second.get_json())
-        fetch_match_detail.assert_called_once_with(12345)
+        fetch_match_detail.assert_called_once_with(12345, lightweight=True)
 
 
 if __name__ == "__main__":
