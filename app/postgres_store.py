@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
@@ -72,6 +73,7 @@ def initialize_database():
         );
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_scorecard_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_fixture_hash TEXT;
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_webhook_fixture_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS event_sequence BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_webhook_score_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_webhook_scorecard_hash TEXT;
@@ -156,8 +158,35 @@ def _json(value):
     return json.dumps(value if value is not None else {}, ensure_ascii=False, separators=(",", ":"))
 
 
-def save_fixtures(fixtures):
-    """Upsert every discovered fixture and enqueue a durable fixture event on change."""
+def _fixture_event_digest(fixture, match_id, tournament, match_date, match_format, team_a, team_b):
+    """Hash stable fixture identity, not provider commentary that changes each ball."""
+    status_text = re.sub(r"\\s+", " ", str((fixture or {}).get("status") or "")).strip().casefold()
+    if re.search(r"\\b(completed|finished|result|won|drawn|abandoned|cancelled|no\\s+result)\\b", status_text):
+        status_bucket = "COMPLETED"
+    elif re.search(r"\\b(live|in progress|innings? break|stumps|lunch|tea|drinks|bad light|rain delay|need \\d+ runs?|require\\w*|trail\\w*|lead\\w*)\\b", status_text):
+        status_bucket = "LIVE"
+    elif re.search(r"\\b(upcoming|scheduled|preview)\\b", status_text):
+        status_bucket = "UPCOMING"
+    else:
+        status_bucket = "UNKNOWN"
+    stable = {
+        "match_id": str(match_id),
+        "tournament": tournament,
+        "match_date": str(match_date or ""),
+        "format": str(match_format or ""),
+        "team_a": str(team_a or ""),
+        "team_b": str(team_b or ""),
+        "venue": (fixture or {}).get("venue"),
+        "start_time": (fixture or {}).get("start_time") or (fixture or {}).get("startTime"),
+        "title": (fixture or {}).get("title"),
+        "status": status_bucket,
+    }
+    encoded = json.dumps(stable, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def save_fixtures(fixtures, enqueue_webhook=True):
+    """Upsert fixtures locally; enqueue only publishable, changed webhook snapshots."""
     if not database_configured():
         return 0
     rows = [row for row in (fixtures or []) if isinstance(row, dict)]
@@ -180,8 +209,15 @@ def save_fixtures(fixtures):
             team_a = fixture.get("team_a") or fixture.get("teamA") or (teams[0] if len(teams) > 0 else None)
             team_b = fixture.get("team_b") or fixture.get("teamB") or (teams[1] if len(teams) > 1 else None)
             tournament = fixture.get("tournament") or fixture.get("series") or fixture.get("series_name")
-            fixture_hash = hashlib.sha256(_json(fixture).encode("utf-8")).hexdigest()
-            cursor.execute("SELECT last_fixture_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
+            match_format = fixture.get("match_format") or fixture.get("format")
+            fixture_hash = _fixture_event_digest(
+                fixture, match_id, tournament, fixture.get("match_date"),
+                match_format, team_a, team_b,
+            )
+            cursor.execute(
+                "SELECT last_fixture_hash,event_sequence,last_webhook_fixture_hash FROM cricket_matches WHERE match_id=%s FOR UPDATE",
+                (match_id,),
+            )
             previous = cursor.fetchone()
             cursor.execute("""
               INSERT INTO cricket_matches(match_id,tournament,status,match_date,format,team_a,team_b,venue,fixture,last_fixture_hash)
@@ -198,14 +234,15 @@ def save_fixtures(fixtures):
                 fixture=cricket_matches.fixture || EXCLUDED.fixture,
                 updated_at=NOW()
             """, (match_id,tournament,fixture.get("status"),str(fixture.get("match_date") or ""),
-                  fixture.get("match_format") or fixture.get("format"),team_a,team_b,
+                  match_format,team_a,team_b,
                   fixture.get("venue"),_json(fixture),fixture_hash))
             event_sequence = int(previous[1] or 0) if previous else 0
             publishable_fixture = bool(
                 fixture.get("match_date") and team_a and team_b
                 and (fixture.get("match_format") or fixture.get("format"))
             )
-            if (not previous or previous[0] != fixture_hash) and publishable_fixture:
+            webhook_fixture_hash = previous[2] if previous else None
+            if enqueue_webhook and publishable_fixture and webhook_fixture_hash != fixture_hash:
                 event_sequence += 1
                 event_id = str(uuid.uuid4())
                 payload = {"match_id":match_id,"event_type":"fixture","event_id":event_id,
@@ -216,9 +253,15 @@ def save_fixtures(fixtures):
                   INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,envelope)
                   VALUES(%s,%s,%s,'fixture',%s,%s)
                 """,(event_id,match_id,event_sequence,fixture_hash,envelope))
-                cursor.execute("UPDATE cricket_matches SET last_fixture_hash=%s,event_sequence=%s WHERE match_id=%s",
-                               (fixture_hash,event_sequence,match_id))
+                cursor.execute("""
+                  UPDATE cricket_matches
+                  SET last_fixture_hash=%s,last_webhook_fixture_hash=%s,event_sequence=%s
+                  WHERE match_id=%s
+                """,(fixture_hash,fixture_hash,event_sequence,match_id))
             elif not previous or previous[0] != fixture_hash:
+                # Keep the latest local fixture hash even while the sender is
+                # disabled. The separate webhook hash ensures it is sent once
+                # after the receiver is configured, without queueing backlog now.
                 cursor.execute("UPDATE cricket_matches SET last_fixture_hash=%s WHERE match_id=%s",
                                (fixture_hash,match_id))
             for team in (team_a,team_b):
