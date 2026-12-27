@@ -158,6 +158,51 @@ def _json(value):
     return json.dumps(value if value is not None else {}, ensure_ascii=False, separators=(",", ":"))
 
 
+def get_match_score(match_id):
+    """Read the last persisted fixture and score snapshot without provider I/O."""
+    if not database_configured():
+        return None
+    connection = _connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            """
+            SELECT match_id, status, format, team_a, team_b, fixture, current_score
+            FROM cricket_matches
+            WHERE match_id = %s
+            """,
+            (str(match_id),),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+
+        fixture = row[5] or {}
+        score = row[6] or {}
+        if isinstance(fixture, str):
+            fixture = json.loads(fixture)
+        if isinstance(score, str):
+            score = json.loads(score)
+        if not isinstance(fixture, dict):
+            fixture = {}
+        if not isinstance(score, dict) or not score:
+            return None
+
+        data = dict(fixture)
+        data.update(score)
+        data["match_id"] = str(row[0])
+        data["status"] = score.get("status") or row[1] or fixture.get("status") or "Unknown"
+        data["match_format"] = score.get("match_format") or row[2] or fixture.get("match_format")
+        teams = score.get("teams") or fixture.get("teams")
+        if not teams:
+            teams = [name for name in (row[3], row[4]) if name]
+        data["teams"] = teams
+        data["title"] = score.get("title") or fixture.get("title") or "Match"
+        return data
+    finally:
+        connection.close()
+
+
 def _fixture_event_digest(fixture, match_id, tournament, match_date, match_format, team_a, team_b):
     """Hash stable fixture identity, not provider commentary that changes each ball."""
     status_text = re.sub(r"\s+", " ", str((fixture or {}).get("status") or "")).strip().casefold()
