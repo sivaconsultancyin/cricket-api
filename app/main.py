@@ -479,7 +479,7 @@ def get_polled_match_detail(match_id, detailed=False):
 
     saved_status = str((saved or {}).get("status") or "").strip()
     saved_is_final = bool(re.search(
-        r"\\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\\s+result)\\b",
+        r"\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\s+result)\b",
         saved_status,
         re.IGNORECASE,
     ))
