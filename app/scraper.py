@@ -759,7 +759,12 @@ def extract_match_format(title, metadata=None):
         # never be searched for the word "Test" (e.g. a neighbouring card).
         series = " ".join(str(metadata.get(key) or "") for key in
                           ("seriesName", "series_name", "tournamentName", "competitionName"))
-        if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", series, re.I):
+        if re.search(
+            r"\b(ranji trophy|duleep trophy|irani cup|county championship|sheffield shield|plunket shield|pura cup|four[- ]day championship)\b",
+            series, re.I,
+        ):
+            return "FIRST_CLASS"
+        if re.search(r"\b(big bash|ipl|premier league|vijay hazare|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|marsh cup|t20 blast|t20 league)\b", series, re.I):
             return "League/Domestic"
 
     # A competition name in this fixture's own title is safe fallback evidence.
