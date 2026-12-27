@@ -1066,14 +1066,21 @@ def extract_live_matches(soup, schedule_mode=False):
             elif provider_future:
                 status = "Upcoming"
 
+        match_format = extract_match_format(" ".join(format_context), metadata)
+        # Test cricket and softball are part of the published feed. First-class
+        # competitions are intentionally excluded unless explicitly enabled by
+        # a separate product requirement.
+        if str(match_format or "").strip().upper().replace("-", "_").replace(" ", "_") in {
+            "FIRST_CLASS", "FOUR_DAY"
+        }:
+            continue
+
         matches.append({
             "id": match_id,
             "teams": [clean_team_name(name) for name in teams[:2]],
             "title": title,
             "status": status,
-            "match_format": extract_match_format(
-                " ".join(format_context), metadata
-            ),
+            "match_format": match_format,
             "start_time": start_time,
             "match_date": match_date
         })
