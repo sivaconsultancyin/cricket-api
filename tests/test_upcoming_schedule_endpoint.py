@@ -70,7 +70,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_test_and_first_class_fixtures_are_included_without_metadata_enrichment(
+    def test_test_and_softball_fixtures_are_included_without_metadata_enrichment(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -91,8 +91,8 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # Every Test and first-class fixture is retained in the player schedule.
-        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 204, 205})
+        # Test and softball are retained; first-class is intentionally excluded.
+        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 205})
         fetch_match_metadata.assert_not_called()
 
     @patch("app.main.extract_live_matches")
@@ -130,7 +130,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_live_feed_includes_test_and_first_class_without_metadata_requests(
+    def test_live_feed_includes_test_and_softball_but_excludes_first_class(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -150,7 +150,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 204, 205})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 205})
         fetch_match_metadata.assert_not_called()
         self.assertEqual(fetch_page.call_count, 1)
 
