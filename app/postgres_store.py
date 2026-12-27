@@ -160,12 +160,12 @@ def _json(value):
 
 def _fixture_event_digest(fixture, match_id, tournament, match_date, match_format, team_a, team_b):
     """Hash stable fixture identity, not provider commentary that changes each ball."""
-    status_text = re.sub(r"\\s+", " ", str((fixture or {}).get("status") or "")).strip().casefold()
-    if re.search(r"\\b(completed|finished|result|won|drawn|abandoned|cancelled|no\\s+result)\\b", status_text):
+    status_text = re.sub(r"\s+", " ", str((fixture or {}).get("status") or "")).strip().casefold()
+    if re.search(r"\b(completed|finished|result|won|drawn|abandoned|cancelled|no\s+result)\b", status_text):
         status_bucket = "COMPLETED"
-    elif re.search(r"\\b(live|in progress|innings? break|stumps|lunch|tea|drinks|bad light|rain delay|need \\d+ runs?|require\\w*|trail\\w*|lead\\w*)\\b", status_text):
+    elif re.search(r"\b(live|in progress|innings? break|stumps|lunch|tea|drinks|bad light|rain delay|need \d+ runs?|require\w*|trail\w*|lead\w*)\b", status_text):
         status_bucket = "LIVE"
-    elif re.search(r"\\b(upcoming|scheduled|preview)\\b", status_text):
+    elif re.search(r"\b(upcoming|scheduled|preview)\b", status_text):
         status_bucket = "UPCOMING"
     else:
         status_bucket = "UNKNOWN"
