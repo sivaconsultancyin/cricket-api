@@ -127,9 +127,14 @@ _original_fetch_match_detail = cricket_main.fetch_match_detail
 
 def _fetch_with_cricbuzz_recovery(match_id, *args, **kwargs):
     on_score = kwargs.pop("_on_score", None)
+    lightweight = bool(kwargs.get("lightweight", False))
     soup, score, error = _original_fetch_match_detail(
         match_id, *args, on_score=on_score, **kwargs
     )
+    # The hot live poll deliberately avoids commentary and HTML recovery.
+    # Detailed recovery remains available to explicit scorecard reads.
+    if lightweight:
+        return soup, score, error
     # Do not run expensive live-data recovery for previews or results.
     fixture = _latest_fixtures.get(str(match_id)) or {}
     if not is_confirmed_live_match(score or {}, fixture):
