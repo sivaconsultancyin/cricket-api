@@ -29,7 +29,16 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 </main>
 <script>
 (function(){
-var activeTab='live',cache=[],timer=null;
+var activeTab='live',cache=[],timer=null,stableOrderByTab={live:[],upcoming:[],results:[]};
+function stableRows(tab,incoming){
+var byKey={},nextOrder=[],seen={};
+incoming.forEach(function(m){var k=String(m.match_id!=null?m.match_id:titleOf(m));byKey[k]=m;if(!seen[k]){nextOrder.push(k);seen[k]=true}});
+var previous=stableOrderByTab[tab]||[],ordered=[];
+previous.forEach(function(k){if(byKey[k]){ordered.push(byKey[k]);delete byKey[k]}});
+nextOrder.forEach(function(k){if(byKey[k]){ordered.push(byKey[k]);delete byKey[k]}});
+stableOrderByTab[tab]=ordered.map(function(m){return String(m.match_id!=null?m.match_id:titleOf(m))});
+return ordered;
+}
 var $=function(id){return document.getElementById(id)};
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function teamsOf(m){var f=m.fixture||{};var a=m.team_a||((f.teams||[])[0])||'Team A';var b=m.team_b||((f.teams||[])[1])||'Team B';return [a,b]}
@@ -51,7 +60,7 @@ function load(){
 $('count').textContent='Loading…';
 fetch('/api/local-matches?status='+activeTab,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
 if(!j.success)throw new Error(j.message||'Could not load local matches');
-cache=(j.data&&j.data.matches)||[];render();$('updated').textContent='Updated '+new Date().toLocaleTimeString();$('healthText').textContent='API connected';$('healthDot').style.background='var(--green)';
+cache=stableRows(activeTab,(j.data&&j.data.matches)||[]);render();$('updated').textContent='Updated '+new Date().toLocaleTimeString();$('healthText').textContent='API connected';$('healthDot').style.background='var(--green)';
 }).catch(function(e){$('matches').innerHTML='<div class="error">Could not load local data: '+esc(e.message)+'<br>Check that the Termux API is running.</div>';$('healthText').textContent='API unavailable';$('healthDot').style.background='var(--red)'});
 }
 function tableRows(title,arr,cols){
