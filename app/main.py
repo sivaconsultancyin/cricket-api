@@ -36,7 +36,7 @@ def _match_has_unresolved_teams(match):
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
 
 def _is_softball_match(match):
-    """Exclude softball fixtures from this cricket-only provider feed."""
+    """Identify softball fixtures; softball is included in this cricket feed."""
     if not isinstance(match, dict):
         return False
     fields = [
@@ -733,10 +733,9 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Publish every provider-listed cricket format and category, including
-        # Test, first-class, and softball. Do not perform match-facts lookups
-        # during the live-feed request: provider team labels are already supplied,
-        # and enrichment adds latency and another upstream failure point.
+        # Publish Test and softball alongside limited-overs cricket. First-class
+        # fixtures are excluded by extraction and the defensive check below.
+        # Do not perform match-facts lookups during live-feed requests.
         by_id = {}
         for item in matches:
             try:
