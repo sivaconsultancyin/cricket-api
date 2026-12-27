@@ -34,8 +34,11 @@ def _capture_live_fixtures(soup, *args, **kwargs):
     matches = _original_extract_live_matches(soup, *args, **kwargs)
     if postgres_store.database_configured():
         try:
-            # Persist all provider-listed categories, including Test, first-class, and softball.
-            postgres_store.save_fixtures(matches)
+            # Persist eligible cricket fixtures locally regardless of webhook state.
+            # Test and softball are included; first-class is filtered by the scraper.
+            postgres_store.save_fixtures(
+                matches, enqueue_webhook=_webhook_sender_configured()
+            )
         except Exception:
             logger.exception("Could not persist discovered cricket fixtures")
     if not kwargs.get("schedule_mode", False):
@@ -111,7 +114,9 @@ def _schedule_snapshot_with_postgres():
                 [str(row.get("id") or row.get("match_id")) for row in live_fixtures],
             )
         if postgres_store.database_configured():
-            postgres_store.save_fixtures(eligible)
+            postgres_store.save_fixtures(
+                eligible, enqueue_webhook=_webhook_sender_configured()
+            )
     except Exception:
         logger.exception("Could not process discovered cricket schedule fixtures")
     return result
@@ -384,6 +389,15 @@ def _webhook_delivery_enabled():
     }
 
 
+def _webhook_sender_configured():
+    """Return true only when the sender has explicit enablement and credentials."""
+    return bool(
+        _webhook_delivery_enabled()
+        and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+        and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
+    )
+
+
 def _webhook_delivery_loop():
     """Drain signed live score + full scorecard updates without blocking polling."""
     webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
@@ -392,6 +406,9 @@ def _webhook_delivery_loop():
         return
     if not webhook_url:
         logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL missing")
+        return
+    if not os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
+        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_SECRET missing")
         return
     logger.info("Priority score webhook delivery loop started max_concurrent=3")
     while True:
