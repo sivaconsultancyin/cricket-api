@@ -10,12 +10,20 @@ import wsgi
 
 
 class _Response:
+    status_code = 200
+
     def raise_for_status(self):
         return None
 
 
 class WebhookPriorityTests(unittest.TestCase):
     def setUp(self):
+        # Exercise the in-memory delivery queue, not a developer's durable DB.
+        self._database_configured_patcher = patch.object(
+            wsgi.postgres_store, "database_configured", return_value=False
+        )
+        self._database_configured_patcher.start()
+        self.addCleanup(self._database_configured_patcher.stop)
         with wsgi._webhook_queue_lock:
             wsgi._pending_webhooks.clear()
             wsgi._last_pushed_hashes.clear()
