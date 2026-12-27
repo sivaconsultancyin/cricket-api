@@ -314,7 +314,7 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
                  (fixture or {}).get("team_a") or (teams[0] if teams else None),
                  (fixture or {}).get("team_b") or (teams[1] if len(teams)>1 else None),
                  (fixture or {}).get("venue"),_json(fixture)))
-            cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
+            cursor.execute("SELECT score_sequence,last_score_hash,last_scorecard_hash,event_sequence,last_webhook_score_hash,last_webhook_scorecard_hash FROM cricket_matches WHERE match_id=%s FOR UPDATE",(match_id,))
             current=cursor.fetchone()
         score_sequence,previous_hash,previous_card_hash,event_sequence,previous_webhook_hash,previous_webhook_card_hash=current
         score_sequence=int(score_sequence or 0)
