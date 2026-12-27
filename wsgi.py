@@ -77,6 +77,28 @@ def _set_live_match_ids_with_schedule(match_ids):
 
 cricket_main.set_live_match_ids = _set_live_match_ids_with_schedule
 _original_schedule_snapshot = cricket_main.get_schedule_snapshot
+_schedule_persist_lock = Lock()
+_last_persisted_schedule_digest = None
+
+
+def _schedule_fixture_digest(fixtures):
+    """Fingerprint only stable fixture fields to avoid repeated PostgreSQL upserts."""
+    fields = (
+        "id", "match_id", "title", "status", "match_format", "format",
+        "match_date", "start_time", "series", "series_name", "tournament",
+        "teams",
+    )
+    rows = []
+    for fixture in fixtures:
+        if not isinstance(fixture, dict):
+            continue
+        rows.append({key: fixture.get(key) for key in fields if key in fixture})
+    rows.sort(key=lambda row: str(row.get("id") or row.get("match_id") or ""))
+    payload = json.dumps(
+        rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
 
 def _schedule_snapshot_with_postgres():
     result = _original_schedule_snapshot()
@@ -113,10 +135,17 @@ def _schedule_snapshot_with_postgres():
                 len(live_fixtures),
                 [str(row.get("id") or row.get("match_id")) for row in live_fixtures],
             )
-        if postgres_store.database_configured():
-            postgres_store.save_fixtures(
-                eligible, enqueue_webhook=_webhook_sender_configured()
-            )
+        if postgres_store.database_configured() and eligible:
+            global _last_persisted_schedule_digest
+            digest = _schedule_fixture_digest(eligible)
+            # The schedule snapshot is shared by every upcoming page. Persist it
+            # once per actual fixture change, not once per paginated API request.
+            with _schedule_persist_lock:
+                if digest != _last_persisted_schedule_digest:
+                    postgres_store.save_fixtures(
+                        eligible, enqueue_webhook=_webhook_sender_configured()
+                    )
+                    _last_persisted_schedule_digest = digest
     except Exception:
         logger.exception("Could not process discovered cricket schedule fixtures")
     return result
@@ -588,12 +617,10 @@ def _discover_live_matches_loop():
                     if upcoming.status_code < 500:
                         payload = upcoming.get_json(silent=True) or {}
                         data = payload.get("data") or payload
-                        pagination = data.get("pagination") or {}
-                        total_pages = min(100, max(1, int(pagination.get("total_pages") or 1)))
-                        for page in range(2, total_pages + 1):
-                            page_response = client.get(f"/upcoming-matches?page={page}&per_page=50")
-                            if page_response.status_code >= 500:
-                                break
+                        # One request loads the shared all-series snapshot.
+                        # The WSGI snapshot hook persists the complete fixture set
+                        # locally; fetching every API page here only revalidated
+                        # and re-upserted that same full schedule repeatedly.
                         last_upcoming_refresh = time.time()
         except Exception:
             logger.exception("Cricket fixture discovery failed")
