@@ -125,12 +125,13 @@ statistically calibrated forecast.
 
 This service uses Cricbuzz only; it does not call ESPN or any other cricket provider. When a match response contains null or empty fields, the recovery engine checks Cricbuzz match-commentary JSON and alternate Cricbuzz desktop/mobile scorecard, live-score, and match-facts pages. It merges recovered fields individually, preserves valid primary-source values, rejects pages whose canonical Match ID differs, and reports attempted sources, recovered fields, and unresolved fields in `data_recovery`. It never fabricates values.
 
-## Termux Android + local PostgreSQL + BigDaddy push
+## Termux Android + local PostgreSQL (local-only)
 
-The supported deployment for the BigDaddy integration is a single Android phone
-running Termux. Cricbuzz is fetched by this Cricket API process; BigDaddy never
-polls this API. Every discovered fixture, score transition, final result, and
-pending webhook event is stored in the phone's local PostgreSQL database.
+The supported Termux deployment stores cricket data on the Android phone.
+Cricbuzz is the only provider. BigDaddy does not receive pushes and does not
+need to poll this API. The Termux launcher forcibly sets
+`BIGDADDY_WEBHOOK_ENABLED=0`, even if an older `.env` file contains
+`BIGDADDY_WEBHOOK_ENABLED=1`.
 
 ### Install on Termux
 
@@ -142,12 +143,10 @@ cd cricket-api
 bash .termux/install.sh
 ```
 
-Edit `$HOME/.config/cricket-api/.env` and set:
-
-- `BIGDADDY_WEBHOOK_URL` to the Render endpoint ending in `/api/cricket/providers/blacff07/webhook`.
-- `BIGDADDY_WEBHOOK_SECRET` to the same long random secret configured on BigDaddy.
-- Keep `BIGDADDY_WEBHOOK_ENABLED=0` until the BigDaddy receiver migration is applied and the receiver is deployed and verified. Only then explicitly set it to `1`.
-- `DATABASE_URL` to the local Termux PostgreSQL database (the example uses the Termux user role).
+Set `DATABASE_URL` in `$HOME/.config/cricket-api/.env` to the local Termux
+PostgreSQL database (the example uses the Termux user role). Do not configure
+BigDaddy webhook credentials; webhook delivery is disabled by the Termux
+launcher.
 
 Start the service:
 
@@ -160,38 +159,25 @@ initializes its schema automatically. The service refuses to start in Termux
 mode if `DATABASE_URL` is missing or the database is unavailable. Keep Android
 battery optimization disabled for Termux and use a Termux wakelock while the
 phone is expected to collect live scores. The phone must have internet access;
-when it is offline, pending webhook events remain in PostgreSQL and are retried
-after connectivity returns.
+when it is offline, provider polling resumes after connectivity returns.
 
 ### Local PostgreSQL data model
 
 - `cricket_matches`, `cricket_teams`, `cricket_tournaments`, and
   `cricket_match_squads`: discovered fixture and reference data.
-- `cricket_score_history` and `cricket_match_results`: every distinct score
-  transition and the final result.
-- `cricket_webhook_outbox` and `cricket_webhook_attempts`: durable signed
-  delivery queue and retry history.
+- `cricket_score_history` and `cricket_match_results`: distinct score
+  transitions and final results.
 - `cricket_sync_checkpoints`: restart/reconciliation checkpoints.
+- Legacy `cricket_webhook_outbox` and `cricket_webhook_attempts` tables may
+  remain in the schema for compatibility, but the Termux launcher does not
+  enqueue or deliver new webhook events.
 
-Fixture updates and score transitions are committed to PostgreSQL before they
-are eligible for delivery. Webhook events carry a unique event ID and per-match
-sequence. Delivery uses HMAC-SHA256, fresh timestamps per attempt, PostgreSQL
-row locks, and exponential retry. Scorecard events wait until their matching
-live-score event is acknowledged. Restarting Termux does not discard pending
-events.
+Live score polling runs in the background worker; upcoming fixtures refresh
+hourly; stale/completed matches are not continuously polled. Scorecards are
+stored with the local score snapshots in PostgreSQL. No BigDaddy network
+delivery is part of this local-only setup.
 
-### BigDaddy network contract
-
-- Cricket API -> BigDaddy: HTTPS POST only.
-- BigDaddy -> Cricket API: no HTTP GET, polling, or fallback requests.
-- Fixture, live-score, and scorecard events are pushed by the Cricket API.
-- BigDaddy verifies the HMAC signature, deduplicates event IDs, rejects stale
-  sequence numbers, updates its transient score cache, and broadcasts to clients.
-- BigDaddy does not store score snapshots or scorecards in Supabase. Its
-  database retains only webhook idempotency metadata and the existing minimum
-  match/bet references required by the application.
-
-Do not commit the webhook secret or put it in source control.
+Do not commit database credentials or other secrets to source control.
 
 License
 
