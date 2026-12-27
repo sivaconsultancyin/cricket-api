@@ -53,6 +53,27 @@ class LegacyPlayerStatsEnrichmentTests(unittest.TestCase):
             f"{main.Config.CRICBUZZ_URL}/live-cricket-scorecard/179465"
         )
 
+
+    @patch.object(main, "fetch_page")
+    @patch.object(main, "fetch_cricbuzz_match_json")
+    def test_lightweight_live_poll_skips_commentary_and_html_enrichment(self, mock_json, mock_page):
+        mock_json.return_value = ({
+            "title": "A vs B",
+            "teams": ["A", "B"],
+            "status": "Live",
+            "current_score": {"team": "A", "runs": 25, "wickets": 1, "overs": 3.2},
+            "batting": [],
+            "bowling": [],
+        }, None)
+
+        soup, data, error = main.fetch_match_detail(123, lightweight=True)
+
+        self.assertIsNone(error)
+        self.assertIsNotNone(soup)
+        self.assertEqual(data["current_score"]["runs"], 25)
+        mock_json.assert_called_once_with(123, include_commentary=False)
+        mock_page.assert_not_called()
+
     @patch.object(main, "fetch_page")
     @patch.object(main, "fetch_cricbuzz_match_json")
     def test_complete_json_does_not_make_extra_html_request(self, mock_json, mock_page):
