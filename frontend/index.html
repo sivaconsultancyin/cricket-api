@@ -19,7 +19,7 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 <header><div class="top"><div class="brand">CRICKET <span>LIVE</span></div><div class="health"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div></div></header>
 <main>
 <section class="feed" id="feed">
-<div class="tabs"><button class="tab active" data-tab="live">● Live</button><button class="tab" data-tab="upcoming">Upcoming</button><button class="tab" data-tab="results">Results</button></div>
+<div class="tabs"><button class="tab active" data-tab="upcoming">Upcoming</button><button class="tab" data-tab="live">● Live</button><button class="tab" data-tab="complete">Complete</button></div>
 <div class="tools"><input id="search" placeholder="Search team or match…" autocomplete="off"><button id="refresh">Refresh</button></div>
 <div class="meta"><span id="count">Loading matches…</span><span id="updated">Local database</span></div>
 <div class="list" id="matches"></div>
@@ -29,7 +29,7 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 </main>
 <script>
 (function(){
-var activeTab='live',cache=[],timer=null,stableOrderByTab={live:[],upcoming:[],results:[]};
+var activeTab='upcoming',cache=[],timer=null,stableOrderByTab={upcoming:[],live:[],complete:[]};
 function stableRows(tab,incoming){
 var byKey={},nextOrder=[],seen={};
 incoming.forEach(function(m){var k=String(m.match_id!=null?m.match_id:titleOf(m));byKey[k]=m;if(!seen[k]){nextOrder.push(k);seen[k]=true}});
@@ -92,7 +92,7 @@ refreshDetail(detailMatchId,true);
 }
 $('back').addEventListener('click',function(){detailMatchId=null;detailRequestVersion++;$('detail').classList.remove('show');$('feed').classList.remove('hide');load()});
 Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(b){b.addEventListener('click',function(){activeTab=b.getAttribute('data-tab');document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});load()})});
-$('refresh').addEventListener('click',load);$('search').addEventListener('input',render);
+$('refresh').addEventListener('click',load);$('search').addEventListener('input',render);$('search').addEventListener('keydown',function(e){if(e.key==='Enter'){var value=$('search').value.trim();if(/^\\d+$/.test(value)){openMatch(value)}}});
 load();timer=setInterval(function(){if($('detail').classList.contains('show'))refreshDetail(detailMatchId,false);else load()},5000);
 })();
 </script></body></html>
