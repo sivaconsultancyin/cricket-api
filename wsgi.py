@@ -37,10 +37,10 @@ def local_matches():
         condition = "LOWER(COALESCE(m.status, '')) LIKE '%live%' AND r.match_id IS NULL"
     elif status == "upcoming":
         condition = "(LOWER(COALESCE(m.status, '')) LIKE '%upcoming%' OR LOWER(COALESCE(m.status, '')) LIKE '%preview%' OR LOWER(COALESCE(m.status, '')) LIKE '%scheduled%')"
-    elif status == "results":
+    elif status in ("complete", "completed", "results"):
         condition = "r.match_id IS NOT NULL"
     else:
-        return jsonify({"success": False, "message": "status must be live, upcoming, or results"}), 400
+        return jsonify({"success": False, "message": "status must be upcoming, live, or complete"}), 400
 
     connection = None
     cursor = None
