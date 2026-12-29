@@ -292,9 +292,10 @@ def _refresh_selected_live_ids():
         selection = _load_admin_selection()
         formats = {x.casefold() for x in selection["formats"]}
         tournaments = {x.casefold() for x in selection["tournaments"]}
-        explicit_ids = set(selection["match_ids"])
         with _discovery_ids_lock:
+            manual_ids = {str(x) for x in _manual_started_match_ids}
             discovered = _homepage_live_match_ids | _schedule_live_match_ids | _manual_started_match_ids
+        explicit_ids = set(selection["match_ids"]) | manual_ids
         selected = []
         for match_id in discovered:
             if selection.get("all"):
