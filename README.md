@@ -21,6 +21,8 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 | `/health` | GET | Health check with uptime and version. |
 | `/dashboard` | GET | Mobile-friendly local dashboard with Upcoming, Live, and Complete tabs. |
 | `/api/local-matches?status=live` | GET | Read locally stored matches without extra Cricbuzz requests. `status` supports `upcoming`, `live`, and `complete`. |
+| `/api/admin/catalog` | GET | Return all locally discovered provider fixtures and the saved Admin score-selection rules. |
+| `/api/admin/selection` | POST | Save selected formats, tournaments, and/or exact Match IDs. Only matching live fixtures are score-polled. |
 | `/live-matches` | GET | Returns currently live matches across provider formats. |
 | `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures across provider formats with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
 | `/matches/{id}/live` | GET | Compact live summary with current score, run rate, current batter/bowler rows, latest ball commentary, estimated chase probability, and probability graph points where provider ball data is available. |
@@ -156,7 +158,7 @@ Start the service:
 bash .termux/run.sh
 ```
 
-Open `http://127.0.0.1:5000/dashboard` in your Android browser to view the local dashboard. It reads the local PostgreSQL database and does not make browser-side Cricbuzz requests. The run script starts local PostgreSQL and the Flask API/worker. PostgreSQL
+Open `http://127.0.0.1:5000/dashboard` in your Android browser to view the local dashboard. The **Admin** tab lets you select formats, tournaments/series, or individual Match IDs. The provider catalog is retained without global format/tournament exclusions; only selected live matches are sent to the score poller. If nothing is selected, no live match score polling starts. It reads the local PostgreSQL database and does not make browser-side Cricbuzz requests. The run script starts local PostgreSQL and the Flask API/worker. PostgreSQL
 initializes its schema automatically. The service refuses to start in Termux
 mode if `DATABASE_URL` is missing or the database is unavailable. Keep Android
 battery optimization disabled for Termux and use a Termux wakelock while the
