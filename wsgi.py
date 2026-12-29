@@ -34,7 +34,7 @@ def local_matches():
 
     status = str(request.args.get("status", "live")).strip().lower()
     if status == "live":
-        condition = "LOWER(COALESCE(m.status, '')) LIKE '%live%' AND r.match_id IS NULL"
+        condition = """(\n            LOWER(COALESCE(m.status, '')) LIKE '%live%'\n            OR EXISTS (\n                SELECT 1 FROM cricket_score_history AS sh\n                WHERE sh.match_id = m.match_id\n            )\n        )\n        AND r.match_id IS NULL\n        AND NOT (\n            LOWER(COALESCE(m.status, '')) ~\n                '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'\n            OR LOWER(COALESCE(m.current_score->>'status', '')) ~\n                '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'\n        )"""
     elif status == "upcoming":
         condition = "(LOWER(COALESCE(m.status, '')) LIKE '%upcoming%' OR LOWER(COALESCE(m.status, '')) LIKE '%preview%' OR LOWER(COALESCE(m.status, '')) LIKE '%scheduled%')"
     elif status in ("complete", "completed", "results"):
