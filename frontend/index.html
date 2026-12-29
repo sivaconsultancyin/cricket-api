@@ -11,7 +11,7 @@ header{padding:20px 16px 14px;background:linear-gradient(135deg,#17283c,#101827)
 main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-bottom:14px}.tab{flex:1;border:1px solid var(--line);background:var(--panel);color:var(--muted);padding:11px 8px;border-radius:12px;font-weight:700}.tab.active{background:var(--gold);border-color:var(--gold);color:#172033}
 .tools{display:flex;gap:8px;margin-bottom:14px}.tools input{min-width:0;flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);padding:12px;border-radius:11px;font-size:14px}.tools button,.back{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:10px 13px;border-radius:11px}
 .meta{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin:8px 2px 12px}.list{display:grid;gap:10px}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:14px}.cardhead{display:flex;justify-content:space-between;gap:8px;align-items:center}.tag{font-size:10px;letter-spacing:.7px;text-transform:uppercase;color:var(--gold);font-weight:800}.live{color:var(--red)}.teams{font-weight:750;font-size:16px;margin:12px 0 7px;line-height:1.35}.score{font-size:14px;color:#dce6f4}.sub{font-size:12px;color:var(--muted);margin-top:8px}.open{margin-top:12px;width:100%;border:1px solid #41536c;background:#1b2c42;color:#fff;border-radius:10px;padding:10px;font-weight:700}
-.empty,.error{background:var(--panel);border:1px dashed var(--line);padding:22px;text-align:center;border-radius:14px;color:var(--muted)}.error{color:#fda4af}
+.admin-series{grid-column:1/-1;background:#dff4ee;color:#243b36;border-radius:10px;padding:12px 14px;font-weight:850;font-size:16px}.admin-match{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}.admin-match-head{font-size:12px;color:var(--muted);margin-bottom:10px}.admin-team-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 0;font-size:15px}.admin-team-name{font-weight:750}.admin-team-score{font-weight:800;font-variant-numeric:tabular-nums}.admin-match-status{color:#fb7185;font-size:13px;font-weight:700;margin-top:9px}.admin-select{display:flex;align-items:flex-start;gap:10px}.admin-select input{margin-top:4px;transform:scale(1.15)}.empty,.error{background:var(--panel);border:1px dashed var(--line);padding:22px;text-align:center;border-radius:14px;color:var(--muted)}.error{color:#fda4af}
 .detail{display:none}.detail.show{display:block}.feed.hide{display:none}.detailtitle{font-size:19px;font-weight:800;margin:14px 0}.scorehero{background:linear-gradient(135deg,#20334b,#152237);border:1px solid var(--line);border-radius:15px;padding:16px;margin:12px 0}.bigscore{font-size:25px;font-weight:850;color:var(--gold);margin:6px 0}.section{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px;margin:10px 0;overflow:auto}.section h3{font-size:14px;margin:0 0 10px;color:var(--gold)}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}td,th{text-align:left;padding:8px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:650}.foot{text-align:center;color:#70839c;font-size:11px;padding:24px 0}
 @media(min-width:650px){.list{grid-template-columns:1fr 1fr}.card{min-height:160px}}
 </style></head>
@@ -25,12 +25,11 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 <div class="list" id="matches"></div>
 </section>
 <section class="detail" id="adminPage">
-<div class="detailtitle">Admin · Select matches for live scores</div>
-<p class="sub">All provider matches are collected. Only the formats, tournaments and individual matches selected here receive live score polling.</p>
-<div class="section"><h3>Formats</h3><div id="adminFormats" class="list"></div></div>
-<div class="section"><h3>Tournaments / Series</h3><input id="adminTournamentSearch" placeholder="Search tournament…" autocomplete="off"><div id="adminTournaments" class="list"></div></div>
-<div class="section"><h3>Individual matches (optional)</h3><input id="adminMatchSearch" placeholder="Search team or match ID…" autocomplete="off"><div id="adminMatches" class="list"></div></div>
-<div class="tools"><button id="adminAll">Select all provider matches</button><button id="adminNone">Clear selection</button><button id="adminSave">Save selection</button></div>
+<div class="detailtitle">Admin · Today's matches</div>
+<p class="sub">Only matches scheduled for today are listed. Select the exact matches whose live scores should be tracked.</p>
+<div class="tools"><input id="adminMatchSearch" placeholder="Search today's teams or series…" autocomplete="off"></div>
+<div id="adminMatches" class="list"></div>
+<div class="tools"><button id="adminAll">Select all today's matches</button><button id="adminNone">Clear selection</button><button id="adminSave">Save selection</button></div>
 <div class="meta"><span id="adminStatus">Loading catalog…</span></div>
 </section>
 <section class="detail" id="detail"><button class="back" id="back">← Back to matches</button><div class="detailtitle" id="detailTitle">Match details</div><div id="detailBody"></div></section>
@@ -111,22 +110,28 @@ adminCatalog=(j.data&&j.data.matches)||[];adminSelection=(j.data&&j.data.selecti
 }).catch(function(e){$('adminStatus').textContent='Admin catalog error: '+e.message});
 }
 function checkedValues(container){return Array.prototype.slice.call(container.querySelectorAll('input:checked')).map(function(x){return x.value})}
+function localTodayKey(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function adminMatchDate(m){var raw=m.match_date||((m.fixture||{}).match_date)||((m.fixture||{}).start_time)||((m.fixture||{}).startTime)||'';if(!raw)return '';var s=String(raw);if(/^\\d{4}-\\d{2}-\\d{2}$/.test(s))return s;var d=new Date(s);if(!isNaN(d.getTime()))return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return s.slice(0,10)}
+function adminScore(m){var s=m.current_score||((m.fixture||{}).current_score)||{};if(typeof s==='string')return s;if(s.current_score)s=s.current_score;var runs=s.runs!=null?s.runs:s.total_runs,w=s.wickets!=null?s.wickets:s.total_wickets,overs=s.overs!=null?s.overs:s.overs_completed;if(runs==null)return '';return runs+'-'+(w==null?'0':w)+(overs!=null?' ('+overs+')':'')}
 function renderAdmin(){
-var formats=Array.from(new Set(adminCatalog.map(function(m){return m.format||((m.fixture||{}).match_format)||'Unknown'}))).sort();
-var tournaments=Array.from(new Set(adminCatalog.map(function(m){return m.tournament||((m.fixture||{}).tournament)||((m.fixture||{}).series)||'Unknown'}))).sort();
-function checks(id,values,selected){$(id).innerHTML=values.map(function(v){return '<label style="display:flex;gap:8px;align-items:center;padding:6px"><input type="checkbox" value="'+esc(v)+'" '+(selected.indexOf(v)>=0?'checked':'')+'> '+esc(v)+'</label>'}).join('')||'<div class="empty">No values found</div>'}
-checks('adminFormats',formats,adminSelection.formats||[]);
-checks('adminTournaments',tournaments,adminSelection.tournaments||[]);
-var q=$('adminMatchSearch').value.trim().toLowerCase();
-var rows=adminCatalog.filter(function(m){var title=(m.team_a||'')+' '+(m.team_b||'')+' '+m.match_id+' '+(m.tournament||'');return !q||title.toLowerCase().indexOf(q)>=0}).slice(0,500);
-$('adminMatches').innerHTML=rows.map(function(m){var id=String(m.match_id);return '<label style="display:flex;gap:8px;align-items:center;padding:6px"><input type="checkbox" class="adminMatchCheck" value="'+esc(id)+'" '+((adminSelection.match_ids||[]).indexOf(id)>=0?'checked':'')+'> '+esc(id+' · '+(m.team_a||'Team A')+' vs '+(m.team_b||'Team B')+' · '+(m.tournament||'')+' · '+(m.format||''))+'</label>'}).join('');
+var today=localTodayKey(),q=$('adminMatchSearch').value.trim().toLowerCase();
+var rows=adminCatalog.filter(function(m){var teams=(m.team_a||'')+' '+(m.team_b||'');var search=(teams+' '+m.match_id+' '+(m.tournament||'')+' '+((m.fixture||{}).title||'')).toLowerCase();return adminMatchDate(m)===today&&(!q||search.indexOf(q)>=0)});
+rows.sort(function(a,b){return String(a.tournament||'').localeCompare(String(b.tournament||''))||String(a.match_id).localeCompare(String(b.match_id))});
+var selected=adminSelection.match_ids||[],out='',lastSeries=null;
+rows.forEach(function(m){
+var f=m.fixture||{},series=m.tournament||f.tournament||f.series||'Cricket matches';
+if(series!==lastSeries){out+='<div class="admin-series">'+esc(series)+'</div>';lastSeries=series}
+var title=f.title||f.match_title||('Match '+m.match_id),venue=m.venue||f.venue||f.ground||f.location||'Venue not available',score=adminScore(m),status=m.status||'Scheduled',id=String(m.match_id);
+out+='<article class="admin-match"><label class="admin-select"><input type="checkbox" class="adminMatchCheck" value="'+esc(id)+'" '+(selected.indexOf(id)>=0?'checked':'')+'><span style="flex:1"><div class="admin-match-head">'+esc(title)+' · '+esc(venue)+'</div><div class="admin-team-row"><span class="admin-team-name">'+esc(m.team_a||'Team A')+'</span><span class="admin-team-score">'+esc(score||'—')+'</span></div><div class="admin-team-row"><span class="admin-team-name">'+esc(m.team_b||'Team B')+'</span><span class="admin-team-score">'+esc('')+'</span></div><div class="admin-match-status">'+esc(status)+'</div></span></label></article>';
+});
+$('adminMatches').innerHTML=out||'<div class="empty">No matches found for today ('+esc(today)+').</div>';
+$('adminStatus').textContent=rows.length+' matches today · '+selected.length+' selected';
 }
-$('adminTournamentSearch').oninput=function(){var q=this.value.toLowerCase();Array.prototype.forEach.call($('adminTournaments').querySelectorAll('label'),function(x){x.style.display=x.textContent.toLowerCase().indexOf(q)>=0?'flex':'none'})};
 $('adminMatchSearch').oninput=renderAdmin;
-$('adminAll').onclick=function(){adminSelection={all:true,formats:[],tournaments:[],match_ids:[]};renderAdmin()};
+$('adminAll').onclick=function(){adminSelection={all:false,formats:[],tournaments:[],match_ids:adminCatalog.filter(function(m){return adminMatchDate(m)===localTodayKey()}).map(function(m){return String(m.match_id)})};renderAdmin()};
 $('adminNone').onclick=function(){adminSelection={all:false,formats:[],tournaments:[],match_ids:[]};renderAdmin()};
 $('adminSave').onclick=function(){
-var selection={all:!!adminSelection.all,formats:checkedValues($('adminFormats')),tournaments:checkedValues($('adminTournaments')),match_ids:checkedValues($('adminMatches'))};
+var selection={all:false,formats:[],tournaments:[],match_ids:checkedValues($('adminMatches'))};
 $('adminStatus').textContent='Saving…';
 fetch('/api/admin/selection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(selection)}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){if(!j.success)throw new Error(j.message||'Save failed');adminSelection=j.data.selection;$('adminStatus').textContent='Saved · '+j.data.polling_match_count+' live matches selected for score polling'}).catch(function(e){$('adminStatus').textContent='Save failed: '+e.message});
 };
