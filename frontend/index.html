@@ -19,17 +19,26 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 <header><div class="top"><div class="brand">CRICKET <span>LIVE</span></div><div class="health"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div></div></header>
 <main>
 <section class="feed" id="feed">
-<div class="tabs"><button class="tab active" data-tab="upcoming">Upcoming</button><button class="tab" data-tab="live">● Live</button><button class="tab" data-tab="complete">Complete</button></div>
+<div class="tabs"><button class="tab active" data-tab="upcoming">Upcoming</button><button class="tab" data-tab="live">● Live</button><button class="tab" data-tab="complete">Complete</button><button class="tab" data-tab="admin">Admin</button></div>
 <div class="tools"><input id="search" placeholder="Search team or match…" autocomplete="off"><button id="refresh">Refresh</button></div>
 <div class="meta"><span id="count">Loading matches…</span><span id="updated">Local database</span></div>
 <div class="list" id="matches"></div>
+</section>
+<section class="detail" id="adminPage">
+<div class="detailtitle">Admin · Select matches for live scores</div>
+<p class="sub">All provider matches are collected. Only the formats, tournaments and individual matches selected here receive live score polling.</p>
+<div class="section"><h3>Formats</h3><div id="adminFormats" class="list"></div></div>
+<div class="section"><h3>Tournaments / Series</h3><input id="adminTournamentSearch" placeholder="Search tournament…" autocomplete="off"><div id="adminTournaments" class="list"></div></div>
+<div class="section"><h3>Individual matches (optional)</h3><input id="adminMatchSearch" placeholder="Search team or match ID…" autocomplete="off"><div id="adminMatches" class="list"></div></div>
+<div class="tools"><button id="adminAll">Select all matches</button><button id="adminNone">Clear selection</button><button id="adminSave">Save selection</button></div>
+<div class="meta"><span id="adminStatus">Loading catalog…</span></div>
 </section>
 <section class="detail" id="detail"><button class="back" id="back">← Back to matches</button><div class="detailtitle" id="detailTitle">Match details</div><div id="detailBody"></div></section>
 <div class="foot">Cricbuzz → Termux Cricket API → Local PostgreSQL · No BigDaddy push</div>
 </main>
 <script>
 (function(){
-var activeTab='upcoming',cache=[],timer=null,stableOrderByTab={upcoming:[],live:[],complete:[]};
+var activeTab='upcoming',cache=[],timer=null,stableOrderByTab={upcoming:[],live:[],complete:[]},adminCatalog=[],adminSelection={formats:[],tournaments:[],match_ids:[]};
 function stableRows(tab,incoming){
 var byKey={},nextOrder=[],seen={};
 incoming.forEach(function(m){var k=String(m.match_id!=null?m.match_id:titleOf(m));byKey[k]=m;if(!seen[k]){nextOrder.push(k);seen[k]=true}});
@@ -57,6 +66,7 @@ return '<article class="card"><div class="cardhead"><span class="tag">'+esc(m.fo
 Array.prototype.forEach.call(document.querySelectorAll('.open'),function(b){b.addEventListener('click',function(){openMatch(b.getAttribute('data-id'))})});
 }
 function load(){
+if(activeTab==='admin'){loadAdmin();return}
 $('count').textContent='Loading…';
 fetch('/api/local-matches?status='+activeTab,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
 if(!j.success)throw new Error(j.message||'Could not load local matches');
@@ -92,7 +102,35 @@ $('feed').classList.add('hide');$('detail').classList.add('show');$('detailTitle
 refreshDetail(detailMatchId,true);
 }
 $('back').addEventListener('click',function(){detailMatchId=null;detailRequestVersion++;$('detail').classList.remove('show');$('feed').classList.remove('hide');load()});
-Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(b){b.addEventListener('click',function(){activeTab=b.getAttribute('data-tab');document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});load()})});
+Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(b){b.addEventListener('click',function(){activeTab=b.getAttribute('data-tab');document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('active',x===b)});$('adminPage').classList.remove('show');$('detail').classList.remove('show');$('feed').classList.toggle('hide',activeTab==='admin');load()})});
+function loadAdmin(){
+$('feed').classList.add('hide');$('detail').classList.remove('show');$('adminPage').classList.add('show');
+fetch('/api/admin/catalog',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
+if(!j.success)throw new Error(j.message||'Catalog unavailable');
+adminCatalog=(j.data&&j.data.matches)||[];adminSelection=(j.data&&j.data.selection)||{formats:[],tournaments:[],match_ids:[]};renderAdmin();$('adminStatus').textContent=adminCatalog.length+' provider matches · selection loaded';
+}).catch(function(e){$('adminStatus').textContent='Admin catalog error: '+e.message});
+}
+function checkedValues(container){return Array.prototype.slice.call(container.querySelectorAll('input:checked')).map(function(x){return x.value})}
+function renderAdmin(){
+var formats=Array.from(new Set(adminCatalog.map(function(m){return m.format||((m.fixture||{}).match_format)||'Unknown'}))).sort();
+var tournaments=Array.from(new Set(adminCatalog.map(function(m){return m.tournament||((m.fixture||{}).tournament)||((m.fixture||{}).series)||'Unknown'}))).sort();
+function checks(id,values,selected){$(id).innerHTML=values.map(function(v){return '<label style="display:flex;gap:8px;align-items:center;padding:6px"><input type="checkbox" value="'+esc(v)+'" '+(selected.indexOf(v)>=0?'checked':'')+'> '+esc(v)+'</label>'}).join('')||'<div class="empty">No values found</div>'}
+checks('adminFormats',formats,adminSelection.formats||[]);
+checks('adminTournaments',tournaments,adminSelection.tournaments||[]);
+var q=$('adminMatchSearch').value.trim().toLowerCase();
+var rows=adminCatalog.filter(function(m){var title=(m.team_a||'')+' '+(m.team_b||'')+' '+m.match_id+' '+(m.tournament||'');return !q||title.toLowerCase().indexOf(q)>=0}).slice(0,500);
+$('adminMatches').innerHTML=rows.map(function(m){var id=String(m.match_id);return '<label style="display:flex;gap:8px;align-items:center;padding:6px"><input type="checkbox" class="adminMatchCheck" value="'+esc(id)+'" '+((adminSelection.match_ids||[]).indexOf(id)>=0?'checked':'')+'> '+esc(id+' · '+(m.team_a||'Team A')+' vs '+(m.team_b||'Team B')+' · '+(m.tournament||'')+' · '+(m.format||''))+'</label>'}).join('');
+}
+$('adminTournamentSearch').oninput=function(){var q=this.value.toLowerCase();Array.prototype.forEach.call($('adminTournaments').querySelectorAll('label'),function(x){x.style.display=x.textContent.toLowerCase().indexOf(q)>=0?'flex':'none'})};
+$('adminMatchSearch').oninput=renderAdmin;
+$('adminAll').onclick=function(){adminSelection.match_ids=adminCatalog.map(function(m){return String(m.match_id)});adminSelection.formats=[];adminSelection.tournaments=[];renderAdmin()};
+$('adminNone').onclick=function(){adminSelection={formats:[],tournaments:[],match_ids:[]};renderAdmin()};
+$('adminSave').onclick=function(){
+var selection={formats:checkedValues($('adminFormats')),tournaments:checkedValues($('adminTournaments')),match_ids:checkedValues($('adminMatches'))};
+$('adminStatus').textContent='Saving…';
+fetch('/api/admin/selection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(selection)}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){if(!j.success)throw new Error(j.message||'Save failed');adminSelection=j.data.selection;$('adminStatus').textContent='Saved · '+j.data.polling_match_count+' live matches selected for score polling'}).catch(function(e){$('adminStatus').textContent='Save failed: '+e.message});
+};
+}
 $('refresh').addEventListener('click',load);$('search').addEventListener('input',render);$('search').addEventListener('keydown',function(e){if(e.key==='Enter'){var value=$('search').value.trim();if(/^\\d+$/.test(value)){openMatch(value)}}});
 load();timer=setInterval(function(){if($('detail').classList.contains('show')){if(detailShouldPoll)refreshDetail(detailMatchId,false)}else load()},5000);
 })();
