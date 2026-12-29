@@ -83,10 +83,10 @@ def test_format_detection_does_not_leak_neighbouring_test_badges():
         "Regional Softball League",
         {"sport": "Softball"},
     ) == "SOFTBALL"
-    assert is_excluded_cricket_fixture("Regional Softball League", {"sport": "Softball"})
-    assert is_excluded_cricket_fixture("India vs Karnataka, Vijay Hazare Trophy Elite")
-    assert is_excluded_cricket_fixture("Mumbai vs Tamil Nadu, Vijay Hazare Trophy Plate")
-    assert is_excluded_cricket_fixture("Karnataka vs Mumbai, Ranji Trophy Elite")
+    assert not is_excluded_cricket_fixture("Regional Softball League", {"sport": "Softball"})
+    assert not is_excluded_cricket_fixture("India vs Karnataka, Vijay Hazare Trophy Elite")
+    assert not is_excluded_cricket_fixture("Mumbai vs Tamil Nadu, Vijay Hazare Trophy Plate")
+    assert not is_excluded_cricket_fixture("Karnataka vs Mumbai, Ranji Trophy Elite")
     assert not is_excluded_cricket_fixture("Mumbai Indians vs Chennai Super Kings, IPL")
     assert not is_excluded_cricket_fixture("Sydney Sixers vs Perth Scorchers, Big Bash League")
     assert not is_excluded_cricket_fixture("Lahore Qalandars vs Karachi Kings, PSL")
@@ -97,7 +97,7 @@ def test_format_detection_does_not_leak_neighbouring_test_badges():
     ) == "FIRST_CLASS"
 
 
-def test_publishes_tests_but_excludes_softball_domestic_and_first_class():
+def test_publishes_all_provider_formats_and_tournaments():
     soup = BeautifulSoup("""
         <html><body>
           <a href="/live-cricket-scores/101" title="India vs Australia, 1st Test">India vs Australia, 1st Test</a>
@@ -111,7 +111,7 @@ def test_publishes_tests_but_excludes_softball_domestic_and_first_class():
     matches = {item["id"]: item for item in extract_live_matches(soup)}
 
     assert matches[101]["match_format"] == "TEST"
-    assert 102 not in matches
-    assert 103 not in matches
-    assert 104 not in matches
+    assert 102 in matches
+    assert 103 in matches
+    assert 104 in matches
     assert 105 in matches
