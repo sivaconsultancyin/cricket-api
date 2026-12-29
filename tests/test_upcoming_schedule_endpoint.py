@@ -70,7 +70,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_test_and_softball_fixtures_are_included_without_metadata_enrichment(
+    def test_test_and_franchise_fixtures_are_kept_but_softball_and_domestic_trophies_excluded(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -86,13 +86,18 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "status": "upcoming", "match_format": "FIRST_CLASS", "start_time": started},
             {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B, Softball",
              "status": "upcoming", "match_format": "SOFTBALL", "start_time": started},
+            {"id": 206, "teams": ["Karnataka", "Mumbai"], "title": "Karnataka vs Mumbai, Vijay Hazare Trophy Elite",
+             "status": "upcoming", "match_format": "LIST_A", "tournament": "Vijay Hazare Trophy Elite",
+             "start_time": started},
+            {"id": 207, "teams": ["Mumbai Indians", "Chennai Super Kings"], "title": "Mumbai Indians vs Chennai Super Kings, IPL",
+             "status": "upcoming", "match_format": "T20", "tournament": "IPL", "start_time": started},
         ]
         response = self.client.get("/upcoming-matches?page=1&per_page=50")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # Test and softball are retained; first-class is intentionally excluded.
-        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 205})
+        # International Tests and IPL remain; softball, first-class and state trophies are excluded.
+        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 207})
         fetch_match_metadata.assert_not_called()
 
     @patch("app.main.extract_live_matches")
@@ -130,7 +135,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_live_feed_includes_test_and_softball_but_excludes_first_class(
+    def test_live_feed_keeps_test_and_franchise_but_excludes_softball_and_domestic_trophies(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -144,13 +149,17 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
              "status": "innings break", "match_format": "FIRST_CLASS", "start_time": None},
             {"id": 205, "teams": ["Club A", "Club B"], "title": "Club A vs Club B Softball",
              "status": "live", "match_format": "SOFTBALL", "start_time": None},
+            {"id": 206, "teams": ["Karnataka", "Mumbai"], "title": "Karnataka vs Mumbai, Vijay Hazare Trophy Elite",
+             "status": "live", "match_format": "LIST_A", "tournament": "Vijay Hazare Trophy Elite"},
+            {"id": 207, "teams": ["Mumbai Indians", "Chennai Super Kings"], "title": "Mumbai Indians vs Chennai Super Kings, IPL",
+             "status": "live", "match_format": "T20", "tournament": "IPL"},
         ]
 
         response = self.client.get("/live-matches")
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 205})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 207})
         fetch_match_metadata.assert_not_called()
         self.assertEqual(fetch_page.call_count, 1)
 

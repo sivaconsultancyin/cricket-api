@@ -37,30 +37,47 @@ def _match_has_unresolved_teams(match):
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
 
 def _is_softball_match(match):
-    """Identify softball fixtures; softball is included in this cricket feed."""
+    """Reject softball fixtures even when the provider labels them as cricket."""
     if not isinstance(match, dict):
         return False
     fields = [
-        match.get("title"),
-        match.get("match_format"),
-        match.get("format"),
-        match.get("match_type"),
-        match.get("matchType"),
-        match.get("series"),
-        match.get("series_name"),
-        match.get("seriesName"),
-        match.get("sport"),
-        match.get("sport_name"),
-        *(match.get("teams") or []),
+        match.get("title"), match.get("match_format"), match.get("format"),
+        match.get("match_type"), match.get("matchType"), match.get("series"),
+        match.get("series_name"), match.get("seriesName"), match.get("tournament"),
+        match.get("tournament_name"), match.get("competition"),
+        match.get("competition_name"), match.get("sport"), match.get("sport_name"),
     ]
-    return any(
-        re.search(r"\bsoft\s*ball\b", str(value or ""), re.IGNORECASE)
-        for value in fields
-    )
+    return any(re.search(r"\bsoft\s*ball\b", str(v or ""), re.I) for v in fields)
+
+
+def _is_excluded_domestic_competition(match):
+    """Exclude Indian state-association tournaments, but keep franchise leagues."""
+    if not isinstance(match, dict):
+        return False
+    fields = [
+        match.get("title"), match.get("series"), match.get("series_name"),
+        match.get("seriesName"), match.get("tournament"), match.get("tournament_name"),
+        match.get("competition"), match.get("competition_name"),
+    ]
+    text = " ".join(str(v or "") for v in fields)
+    return bool(re.search(
+        r"\b(?:vijay\s+hazare(?:\s+trophy)?|ranji\s+trophy|"
+        r"syed\s+mushtaq\s+ali(?:\s+trophy)?|duleep\s+trophy|deodhar\s+trophy|"
+        r"irani\s+cup|ck\s+nayudu(?:\s+trophy)?|cooch\s+behar(?:\s+trophy)?|"
+        r"vinoo\s+mankad(?:\s+trophy)?|vijay\s+merchant(?:\s+trophy)?|"
+        r"senior\s+women'?s?\s+(?:one[- ]day|t20)(?:\s+trophy)?|"
+        r"women'?s?\s+(?:u19|under[- ]19)\s+(?:one[- ]day|t20)(?:\s+trophy)?)\b",
+        text, re.I,
+    ))
+
+
+def _is_excluded_fixture(match):
+    """Single policy gate for the live and upcoming provider feeds."""
+    return _is_softball_match(match) or _is_first_class_fixture(match) or _is_excluded_domestic_competition(match)
 
 
 def _is_first_class_fixture(match):
-    """Exclude first-class/four-day fixtures while retaining Test and softball."""
+    """Exclude first-class/four-day fixtures while retaining international Tests."""
     if not isinstance(match, dict):
         return False
     match_format = re.sub(
@@ -811,13 +828,13 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Publish Test and softball alongside limited-overs cricket. First-class
-        # fixtures are excluded by extraction and the defensive check below.
+        # Keep international Tests and franchise leagues; exclude softball,
+        # first-class fixtures, and Indian state-association competitions.
         # Do not perform match-facts lookups during live-feed requests.
         by_id = {}
         for item in matches:
             try:
-                if not _is_first_class_fixture(item) and _is_live_match_status(item.get("status")):
+                if not _is_excluded_fixture(item) and _is_live_match_status(item.get("status")):
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
@@ -897,7 +914,7 @@ def create_app():
         # requests here: incomplete fixtures remain safely excluded rather than
         # blocking the entire feed on slow upstream metadata calls.
         for match in matches:
-            if _is_first_class_fixture(match):
+            if _is_excluded_fixture(match):
                 continue
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1

@@ -1,6 +1,9 @@
 from bs4 import BeautifulSoup
 
-from app.scraper import clean_team_name, extract_live_matches, extract_match_data, extract_match_format, is_test_match
+from app.scraper import (
+    clean_team_name, extract_live_matches, extract_match_data,
+    extract_match_format, is_excluded_cricket_fixture, is_test_match,
+)
 
 
 def test_filters_unofficial_test_from_title():
@@ -80,23 +83,35 @@ def test_format_detection_does_not_leak_neighbouring_test_badges():
         "Regional Softball League",
         {"sport": "Softball"},
     ) == "SOFTBALL"
+    assert is_excluded_cricket_fixture("Regional Softball League", {"sport": "Softball"})
+    assert is_excluded_cricket_fixture("India vs Karnataka, Vijay Hazare Trophy Elite")
+    assert is_excluded_cricket_fixture("Mumbai vs Tamil Nadu, Vijay Hazare Trophy Plate")
+    assert is_excluded_cricket_fixture("Karnataka vs Mumbai, Ranji Trophy Elite")
+    assert not is_excluded_cricket_fixture("Mumbai Indians vs Chennai Super Kings, IPL")
+    assert not is_excluded_cricket_fixture("Sydney Sixers vs Perth Scorchers, Big Bash League")
+    assert not is_excluded_cricket_fixture("Lahore Qalandars vs Karachi Kings, PSL")
+    assert not is_excluded_cricket_fixture("Australia vs England, 1st Test")
     assert extract_match_format(
         "Team A vs Team B",
         {"seriesName": "Ranji Trophy"},
     ) == "FIRST_CLASS"
 
 
-def test_publishes_test_and_softball_but_excludes_first_class():
+def test_publishes_tests_but_excludes_softball_domestic_and_first_class():
     soup = BeautifulSoup("""
         <html><body>
           <a href="/live-cricket-scores/101" title="India vs Australia, 1st Test">India vs Australia, 1st Test</a>
           <a href="/live-cricket-scores/102" title="Club A vs Club B, Regional Softball League">Club A vs Club B, Regional Softball League</a>
           <a href="/live-cricket-scores/103" title="County A vs County B, Four-Day First-Class Match">County A vs County B, Four-Day First-Class Match</a>
+          <a href="/live-cricket-scores/104" title="Karnataka vs Mumbai, Vijay Hazare Trophy Elite">Karnataka vs Mumbai, Vijay Hazare Trophy Elite</a>
+          <a href="/live-cricket-scores/105" title="Mumbai Indians vs Chennai Super Kings, IPL">Mumbai Indians vs Chennai Super Kings, IPL</a>
         </body></html>
     """, "lxml")
 
     matches = {item["id"]: item for item in extract_live_matches(soup)}
 
     assert matches[101]["match_format"] == "TEST"
-    assert matches[102]["match_format"] == "SOFTBALL"
+    assert 102 not in matches
     assert 103 not in matches
+    assert 104 not in matches
+    assert 105 in matches
