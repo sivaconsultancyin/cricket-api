@@ -112,20 +112,22 @@ adminCatalog=(j.data&&j.data.matches)||[];adminSelection=(j.data&&j.data.selecti
 function checkedValues(container){return Array.prototype.slice.call(container.querySelectorAll('input:checked')).map(function(x){return x.value})}
 function localTodayKey(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function adminMatchDate(m){var raw=m.match_date||((m.fixture||{}).match_date)||((m.fixture||{}).start_time)||((m.fixture||{}).startTime)||'';if(!raw)return '';var s=String(raw);if(/^\\d{4}-\\d{2}-\\d{2}$/.test(s))return s;var d=new Date(s);if(!isNaN(d.getTime()))return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return s.slice(0,10)}
+function adminMatchTimestamp(m){var f=m.fixture||{},raw=f.start_time||f.startTime||f.match_time||f.matchTime||f.time||m.start_time||m.startTime||'';if(!raw)return Number.MAX_SAFE_INTEGER;var d=new Date(raw);if(!isNaN(d.getTime()))return d.getTime();var match=String(raw).match(/(\\d{1,2}):(\\d{2})\\s*(AM|PM)?/i);if(match){var hour=Number(match[1])%12;if((match[3]||'').toUpperCase()==='PM')hour+=12;return hour*60+Number(match[2])}return Number.MAX_SAFE_INTEGER}
+function adminMatchTimeLabel(m){var f=m.fixture||{},raw=f.start_time||f.startTime||f.match_time||f.matchTime||f.time||m.start_time||m.startTime||'';if(!raw)return 'Start time not available';var d=new Date(raw);if(!isNaN(d.getTime())&&/[T ]\\d{1,2}:\\d{2}/.test(String(raw)))return d.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});return String(raw)}
 function adminScore(m){var s=m.current_score||((m.fixture||{}).current_score)||{};if(typeof s==='string')return s;if(s.current_score)s=s.current_score;var runs=s.runs!=null?s.runs:s.total_runs,w=s.wickets!=null?s.wickets:s.total_wickets,overs=s.overs!=null?s.overs:s.overs_completed;if(runs==null)return '';return runs+'-'+(w==null?'0':w)+(overs!=null?' ('+overs+')':'')}
 function renderAdmin(){
 var today=localTodayKey(),q=$('adminMatchSearch').value.trim().toLowerCase();
 var rows=adminCatalog.filter(function(m){var teams=(m.team_a||'')+' '+(m.team_b||'');var search=(teams+' '+m.match_id+' '+(m.tournament||'')+' '+((m.fixture||{}).title||'')).toLowerCase();return adminMatchDate(m)===today&&(!q||search.indexOf(q)>=0)});
-rows.sort(function(a,b){return String(a.tournament||'').localeCompare(String(b.tournament||''))||String(a.match_id).localeCompare(String(b.match_id))});
+rows.sort(function(a,b){return adminMatchTimestamp(a)-adminMatchTimestamp(b)||String(a.tournament||'').localeCompare(String(b.tournament||''))||String(a.match_id).localeCompare(String(b.match_id))});
 var selected=adminSelection.match_ids||[],out='',lastSeries=null;
 rows.forEach(function(m){
 var f=m.fixture||{},series=m.tournament||f.tournament||f.series||'Cricket matches';
 if(series!==lastSeries){out+='<div class="admin-series">'+esc(series)+'</div>';lastSeries=series}
-var title=f.title||f.match_title||('Match '+m.match_id),venue=m.venue||f.venue||f.ground||f.location||'Venue not available',score=adminScore(m),status=m.status||'Scheduled',id=String(m.match_id);
-out+='<article class="admin-match"><label class="admin-select"><input type="checkbox" class="adminMatchCheck" value="'+esc(id)+'" '+(selected.indexOf(id)>=0?'checked':'')+'><span style="flex:1"><div class="admin-match-head">'+esc(title)+' · '+esc(venue)+'</div><div class="admin-team-row"><span class="admin-team-name">'+esc(m.team_a||'Team A')+'</span><span class="admin-team-score">'+esc(score||'—')+'</span></div><div class="admin-team-row"><span class="admin-team-name">'+esc(m.team_b||'Team B')+'</span><span class="admin-team-score">'+esc('')+'</span></div><div class="admin-match-status">'+esc(status)+'</div></span></label></article>';
+var title=f.title||f.match_title||('Match '+m.match_id),venue=m.venue||f.venue||f.ground||f.location||'Venue not available',score=adminScore(m),status=m.status||'Scheduled',id=String(m.match_id),dateLabel=adminMatchDate(m),timeLabel=adminMatchTimeLabel(m);
+out+='<article class="admin-match"><label class="admin-select"><input type="checkbox" class="adminMatchCheck" value="'+esc(id)+'" '+(selected.indexOf(id)>=0?'checked':'')+'><span style="flex:1"><div class="admin-match-head">'+esc(dateLabel)+' · '+esc(timeLabel)+'<br>'+esc(title)+' · '+esc(venue)+'</div><div class="admin-team-row"><span class="admin-team-name">'+esc(m.team_a||'Team A')+'</span><span class="admin-team-score">'+esc(score||'—')+'</span></div><div class="admin-team-row"><span class="admin-team-name">'+esc(m.team_b||'Team B')+'</span><span class="admin-team-score">'+esc('')+'</span></div><div class="admin-match-status">'+esc(status)+'</div></span></label></article>';
 });
 $('adminMatches').innerHTML=out||'<div class="empty">No matches found for today ('+esc(today)+').</div>';
-$('adminStatus').textContent=rows.length+' matches today · '+selected.length+' selected';
+$('adminStatus').textContent=rows.length+' matches on '+today+' · sorted by start time · '+selected.length+' selected';
 }
 $('adminMatchSearch').oninput=renderAdmin;
 $('adminAll').onclick=function(){adminSelection={all:false,formats:[],tournaments:[],match_ids:adminCatalog.filter(function(m){return adminMatchDate(m)===localTodayKey()}).map(function(m){return String(m.match_id)})};renderAdmin()};
