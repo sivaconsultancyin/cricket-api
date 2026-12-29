@@ -91,7 +91,7 @@ if postgres_store.database_configured():
 
 def _load_admin_selection():
     if not postgres_store.database_configured():
-        return {"formats": [], "tournaments": [], "match_ids": []}
+        return {"all": False, "formats": [], "tournaments": [], "match_ids": []}
     connection = postgres_store._connect()
     try:
         cursor = connection.cursor()
@@ -105,6 +105,7 @@ def _load_admin_selection():
         if not isinstance(value, dict):
             value = {}
         return {
+            "all": bool(value.get("all", False)),
             "formats": [str(x) for x in value.get("formats", [])],
             "tournaments": [str(x) for x in value.get("tournaments", [])],
             "match_ids": [str(x) for x in value.get("match_ids", [])],
@@ -115,6 +116,7 @@ def _load_admin_selection():
 
 def _save_admin_selection(value):
     normalized = {
+        "all": bool(value.get("all", False)),
         "formats": sorted({str(x).strip() for x in value.get("formats", []) if str(x).strip()}),
         "tournaments": sorted({str(x).strip() for x in value.get("tournaments", []) if str(x).strip()}),
         "match_ids": sorted({str(x).strip() for x in value.get("match_ids", []) if str(x).strip().isdigit()}),
@@ -223,6 +225,9 @@ def _refresh_selected_live_ids():
             discovered = _homepage_live_match_ids | _schedule_live_match_ids
         selected = []
         for match_id in discovered:
+            if selection.get("all"):
+                selected.append(match_id)
+                continue
             fixture = _latest_fixtures.get(str(match_id), {})
             fixture_format = str(fixture.get("match_format") or fixture.get("format") or "").casefold()
             fixture_tournament = str(
