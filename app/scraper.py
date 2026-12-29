@@ -820,26 +820,8 @@ def _schedule_dates_by_match_id(soup):
 
 
 def is_excluded_cricket_fixture(title, metadata=None):
-    """Reject softball and Indian state-association competitions, not franchise leagues."""
-    values = [str(title or "")]
-    if isinstance(metadata, dict):
-        for key in ("sport", "sportName", "sport_name", "category", "seriesName",
-                    "series_name", "tournamentName", "tournament_name",
-                    "competitionName", "competition_name", "matchDesc", "match_desc"):
-            if metadata.get(key) is not None:
-                values.append(str(metadata[key]))
-    text = " ".join(values)
-    if re.search(r"\bsoft\s*ball\b", text, re.I):
-        return True
-    return bool(re.search(
-        r"\b(?:vijay\s+hazare(?:\s+trophy)?|ranji\s+trophy|"
-        r"syed\s+mushtaq\s+ali(?:\s+trophy)?|duleep\s+trophy|deodhar\s+trophy|"
-        r"irani\s+cup|ck\s+nayudu(?:\s+trophy)?|cooch\s+behar(?:\s+trophy)?|"
-        r"vinoo\s+mankad(?:\s+trophy)?|vijay\s+merchant(?:\s+trophy)?|"
-        r"senior\s+women'?s?\s+(?:one[- ]day|t20)(?:\s+trophy)?|"
-        r"women'?s?\s+(?:u19|under[- ]19)\s+(?:one[- ]day|t20)(?:\s+trophy)?)\b",
-        text, re.I,
-    ))
+    """No provider fixture is discarded; admin selection controls score polling."""
+    return False
 
 
 def extract_live_matches(soup, schedule_mode=False):
@@ -1104,14 +1086,6 @@ def extract_live_matches(soup, schedule_mode=False):
                 status = "Upcoming"
 
         match_format = extract_match_format(" ".join(format_context), metadata)
-        if is_excluded_cricket_fixture(" ".join(format_context), metadata):
-            continue
-        # First-class formats are excluded; international Test matches remain.
-        if str(match_format or "").strip().upper().replace("-", "_").replace(" ", "_") in {
-            "FIRST_CLASS", "FOUR_DAY"
-        }:
-            continue
-
         tournament = None
         if isinstance(metadata, dict):
             tournament = _first(metadata, "seriesName", "series_name", "tournamentName",
