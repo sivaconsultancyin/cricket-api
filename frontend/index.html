@@ -117,7 +117,7 @@ var status=$('actionStatus');status.textContent=action==='get-info'?'Fetching mi
 var button=$(action==='get-info'?'getInfoButton':'startMatchButton');button.disabled=true;
 fetch('/api/local-matches/'+encodeURIComponent(detailMatchId)+'/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
 .then(function(r){return r.json().then(function(j){if(!r.ok||!j.success)throw new Error(j.message||'Action failed');return j})})
-.then(function(j){if(action==='get-info'){detailSnapshot.full=Object.assign({},detailSnapshot.full||{},asObject(j.data));status.textContent='Match information saved locally.';renderDetail()}else{detailShouldPoll=true;status.textContent='Score collection started. Waiting for score updates…';refreshDetail(detailMatchId,true)}})
+.then(function(j){if(action==='get-info'){detailSnapshot.full=Object.assign({},detailSnapshot.full||{},asObject(j.data));renderDetail();$('actionStatus').textContent='Match information saved locally.'}else{detailShouldPoll=true;status.textContent='Score collection started. Waiting for score updates…';refreshDetail(detailMatchId,true)}})
 .catch(function(e){status.textContent=e.message})
 .then(function(){var current=$(action==='get-info'?'getInfoButton':'startMatchButton');if(current)current.disabled=false});
 }
