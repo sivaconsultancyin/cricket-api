@@ -30,7 +30,7 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 <div class="section"><h3>Formats</h3><div id="adminFormats" class="list"></div></div>
 <div class="section"><h3>Tournaments / Series</h3><input id="adminTournamentSearch" placeholder="Search tournament…" autocomplete="off"><div id="adminTournaments" class="list"></div></div>
 <div class="section"><h3>Individual matches (optional)</h3><input id="adminMatchSearch" placeholder="Search team or match ID…" autocomplete="off"><div id="adminMatches" class="list"></div></div>
-<div class="tools"><button id="adminAll">Select all matches</button><button id="adminNone">Clear selection</button><button id="adminSave">Save selection</button></div>
+<div class="tools"><button id="adminAll">Select all provider matches</button><button id="adminNone">Clear selection</button><button id="adminSave">Save selection</button></div>
 <div class="meta"><span id="adminStatus">Loading catalog…</span></div>
 </section>
 <section class="detail" id="detail"><button class="back" id="back">← Back to matches</button><div class="detailtitle" id="detailTitle">Match details</div><div id="detailBody"></div></section>
@@ -38,7 +38,7 @@ main{max-width:900px;margin:auto;padding:16px}.tabs{display:flex;gap:8px;margin-
 </main>
 <script>
 (function(){
-var activeTab='upcoming',cache=[],timer=null,stableOrderByTab={upcoming:[],live:[],complete:[]},adminCatalog=[],adminSelection={formats:[],tournaments:[],match_ids:[]};
+var activeTab='upcoming',cache=[],timer=null,stableOrderByTab={upcoming:[],live:[],complete:[]},adminCatalog=[],adminSelection={all:false,formats:[],tournaments:[],match_ids:[]};
 function stableRows(tab,incoming){
 var byKey={},nextOrder=[],seen={};
 incoming.forEach(function(m){var k=String(m.match_id!=null?m.match_id:titleOf(m));byKey[k]=m;if(!seen[k]){nextOrder.push(k);seen[k]=true}});
@@ -107,7 +107,7 @@ function loadAdmin(){
 $('feed').classList.add('hide');$('detail').classList.remove('show');$('adminPage').classList.add('show');
 fetch('/api/admin/catalog',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){
 if(!j.success)throw new Error(j.message||'Catalog unavailable');
-adminCatalog=(j.data&&j.data.matches)||[];adminSelection=(j.data&&j.data.selection)||{formats:[],tournaments:[],match_ids:[]};renderAdmin();$('adminStatus').textContent=adminCatalog.length+' provider matches · selection loaded';
+adminCatalog=(j.data&&j.data.matches)||[];adminSelection=(j.data&&j.data.selection)||{all:false,formats:[],tournaments:[],match_ids:[]};renderAdmin();$('adminStatus').textContent=adminCatalog.length+' provider matches · '+(adminSelection.all?'ALL matches selected': 'selection loaded');
 }).catch(function(e){$('adminStatus').textContent='Admin catalog error: '+e.message});
 }
 function checkedValues(container){return Array.prototype.slice.call(container.querySelectorAll('input:checked')).map(function(x){return x.value})}
@@ -123,15 +123,15 @@ $('adminMatches').innerHTML=rows.map(function(m){var id=String(m.match_id);retur
 }
 $('adminTournamentSearch').oninput=function(){var q=this.value.toLowerCase();Array.prototype.forEach.call($('adminTournaments').querySelectorAll('label'),function(x){x.style.display=x.textContent.toLowerCase().indexOf(q)>=0?'flex':'none'})};
 $('adminMatchSearch').oninput=renderAdmin;
-$('adminAll').onclick=function(){adminSelection.match_ids=adminCatalog.map(function(m){return String(m.match_id)});adminSelection.formats=[];adminSelection.tournaments=[];renderAdmin()};
-$('adminNone').onclick=function(){adminSelection={formats:[],tournaments:[],match_ids:[]};renderAdmin()};
+$('adminAll').onclick=function(){adminSelection={all:true,formats:[],tournaments:[],match_ids:[]};renderAdmin()};
+$('adminNone').onclick=function(){adminSelection={all:false,formats:[],tournaments:[],match_ids:[]};renderAdmin()};
 $('adminSave').onclick=function(){
-var selection={formats:checkedValues($('adminFormats')),tournaments:checkedValues($('adminTournaments')),match_ids:checkedValues($('adminMatches'))};
+var selection={all:!!adminSelection.all,formats:checkedValues($('adminFormats')),tournaments:checkedValues($('adminTournaments')),match_ids:checkedValues($('adminMatches'))};
 $('adminStatus').textContent='Saving…';
 fetch('/api/admin/selection',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(selection)}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){if(!j.success)throw new Error(j.message||'Save failed');adminSelection=j.data.selection;$('adminStatus').textContent='Saved · '+j.data.polling_match_count+' live matches selected for score polling'}).catch(function(e){$('adminStatus').textContent='Save failed: '+e.message});
 };
 }
 $('refresh').addEventListener('click',load);$('search').addEventListener('input',render);$('search').addEventListener('keydown',function(e){if(e.key==='Enter'){var value=$('search').value.trim();if(/^\\d+$/.test(value)){openMatch(value)}}});
-load();timer=setInterval(function(){if($('detail').classList.contains('show')){if(detailShouldPoll)refreshDetail(detailMatchId,false)}else load()},5000);
+load();timer=setInterval(function(){if($('adminPage').classList.contains('show'))return;if($('detail').classList.contains('show')){if(detailShouldPoll)refreshDetail(detailMatchId,false)}else load()},5000);
 })();
 </script></body></html>
