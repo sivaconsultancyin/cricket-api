@@ -58,6 +58,24 @@ def local_matches():
         )
         columns = [item[0] for item in cursor.description]
         matches = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        selection = _load_admin_selection()
+        if not selection.get("all"):
+            formats = {str(x).casefold() for x in selection.get("formats", [])}
+            tournaments = {str(x).casefold() for x in selection.get("tournaments", [])}
+            selected_ids = set(selection.get("match_ids", []))
+            filtered = []
+            for match in matches:
+                match_id = str(match.get("match_id") or "")
+                if match_id in selected_ids:
+                    filtered.append(match)
+                    continue
+                match_format = str(match.get("format") or "").casefold()
+                tournament = str(match.get("tournament") or "").casefold()
+                format_ok = not formats or match_format in formats
+                tournament_ok = not tournaments or tournament in tournaments
+                if (formats or tournaments) and format_ok and tournament_ok:
+                    filtered.append(match)
+            matches = filtered
         return jsonify({"success": True, "data": {"matches": matches}})
     except Exception:
         logger.exception("Could not read local matches for dashboard")
