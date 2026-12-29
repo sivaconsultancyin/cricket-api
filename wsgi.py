@@ -157,6 +157,21 @@ def _save_admin_selection(value):
     return normalized
 
 
+@app.route("/api/local-matches/<int:match_id>/scorecard", methods=["GET"])
+def local_match_scorecard(match_id):
+    """Serve the latest saved scorecard only from local PostgreSQL; never call Cricbuzz."""
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+    try:
+        saved = postgres_store.get_match_score(match_id)
+        if not saved:
+            return jsonify({"success": False, "message": "No score snapshot is saved locally yet"}), 404
+        return jsonify({"success": True, "data": saved})
+    except Exception:
+        logger.exception("Could not read local scorecard match_id=%s", match_id)
+        return jsonify({"success": False, "message": "Could not read scorecard from local PostgreSQL"}), 500
+
+
 @app.route("/api/local-matches/<int:match_id>/get-info", methods=["POST"])
 def local_match_get_info(match_id):
     """Fetch fixture facts only after an explicit Get Info action."""
