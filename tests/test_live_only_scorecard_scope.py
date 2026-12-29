@@ -45,19 +45,36 @@ class LiveOnlyScorecardScopeTests(unittest.TestCase):
         fetch_scorecard.assert_not_called()
         self.assertEqual(result[0]["teams"], ["Team A", "Team B"])
 
-    def test_score_endpoint_rejects_match_not_in_live_discovery(self):
+    def test_unknown_match_id_is_resolved_without_live_discovery(self):
         match_id = 987654
+        soup = object()
+        score = {
+            "match_id": match_id,
+            "title": "Team A vs Team B",
+            "teams": ["Team A", "Team B"],
+            "status": "Upcoming",
+        }
         with cricket_main._live_match_ids_lock:
             previous_ids = list(cricket_main._live_match_ids)
             cricket_main._live_match_ids[:] = []
+        with cricket_main._live_score_snapshots_lock:
+            previous_snapshot = cricket_main._live_score_snapshots.pop(match_id, None)
         try:
-            with patch.object(cricket_main, "fetch_match_detail") as fetch_detail:
+            with patch.object(
+                cricket_main, "fetch_match_detail", return_value=(soup, score, None)
+            ) as fetch_detail, patch.object(
+                cricket_main.postgres_store, "database_configured", return_value=False
+            ):
                 result = cricket_main.get_polled_match_detail(match_id)
-            self.assertEqual(result, (None, None, "match_not_live"))
-            fetch_detail.assert_not_called()
+            self.assertEqual(result, (soup, score, None))
+            fetch_detail.assert_called_once_with(match_id, lightweight=True)
         finally:
             with cricket_main._live_match_ids_lock:
                 cricket_main._live_match_ids[:] = previous_ids
+            with cricket_main._live_score_snapshots_lock:
+                cricket_main._live_score_snapshots.pop(match_id, None)
+                if previous_snapshot is not None:
+                    cricket_main._live_score_snapshots[match_id] = previous_snapshot
 
 
 if __name__ == "__main__":
