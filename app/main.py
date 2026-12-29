@@ -72,8 +72,8 @@ def _is_excluded_domestic_competition(match):
 
 
 def _is_excluded_fixture(match):
-    """Single policy gate for the live and upcoming provider feeds."""
-    return _is_softball_match(match) or _is_first_class_fixture(match) or _is_excluded_domestic_competition(match)
+    """All provider matches are retained; Admin selection gates score polling."""
+    return False
 
 
 def _is_first_class_fixture(match):
@@ -828,8 +828,7 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Keep international Tests and franchise leagues; exclude softball,
-        # first-class fixtures, and Indian state-association competitions.
+        # Preserve every provider-listed match; score polling is controlled by Admin selection.
         # Do not perform match-facts lookups during live-feed requests.
         by_id = {}
         for item in matches:
