@@ -70,7 +70,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_test_and_franchise_fixtures_are_kept_but_softball_and_domestic_trophies_excluded(
+    def test_all_provider_fixtures_are_kept_for_admin_selection(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -96,8 +96,8 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        # International Tests and IPL remain; softball, first-class and state trophies are excluded.
-        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 207})
+        # Every provider format and tournament remains available for Admin selection.
+        self.assertEqual({row["id"] for row in payload["matches"]}, {201, 202, 203, 204, 205, 206, 207})
         fetch_match_metadata.assert_not_called()
 
     @patch("app.main.extract_live_matches")
@@ -135,7 +135,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_metadata")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_live_feed_keeps_test_and_franchise_but_excludes_softball_and_domestic_trophies(
+    def test_live_feed_keeps_all_provider_formats_and_tournaments(
         self, fetch_page, extract_live_matches, fetch_match_metadata
     ):
         fetch_page.return_value = (object(), None)
@@ -159,7 +159,7 @@ class UpcomingScheduleEndpointTests(unittest.TestCase):
         payload = response.get_json()["data"]
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 207})
+        self.assertEqual({row["id"] for row in payload["matches"]}, {90, 201, 204, 205, 206, 207})
         fetch_match_metadata.assert_not_called()
         self.assertEqual(fetch_page.call_count, 1)
 
