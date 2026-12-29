@@ -54,7 +54,10 @@ def local_matches():
             "FROM cricket_matches AS m "
             "LEFT JOIN cricket_match_results AS r ON r.match_id = m.match_id "
             "WHERE " + condition + " "
-            "ORDER BY COALESCE(r.confirmed_at, m.updated_at) DESC LIMIT 200"
+            + ("ORDER BY COALESCE(m.match_date, NULLIF(m.fixture->>'match_date','')::date) ASC NULLS LAST, "
+               "NULLIF(m.fixture->>'start_time','') ASC NULLS LAST, m.team_a ASC, m.team_b ASC LIMIT 200"
+               if status == "upcoming" else
+               "ORDER BY COALESCE(r.confirmed_at, m.updated_at) DESC LIMIT 200")
         )
         columns = [item[0] for item in cursor.description]
         matches = [dict(zip(columns, row)) for row in cursor.fetchall()]
@@ -154,6 +157,56 @@ def _save_admin_selection(value):
     return normalized
 
 
+@app.route("/api/local-matches/<int:match_id>/get-info", methods=["POST"])
+def local_match_get_info(match_id):
+    """Fetch fixture facts only after an explicit Get Info action."""
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+    try:
+        soup, detail, error = cricket_main.fetch_match_metadata(match_id)
+        if soup is None or not isinstance(detail, dict):
+            return jsonify({"success": False, "message": error or "Match information unavailable"}), 502
+        if detail.get("match_id") is not None and str(detail["match_id"]) != str(match_id):
+            return jsonify({"success": False, "message": "Cricbuzz returned a different match ID"}), 409
+        fixture = {
+            "id": str(match_id), "match_id": str(match_id),
+            "title": detail.get("title") or "Match " + str(match_id),
+            "teams": (detail.get("teams") or [])[:2],
+            "status": detail.get("status") or "Upcoming",
+            "match_format": detail.get("match_format"),
+            "start_time": detail.get("start_time"),
+            "match_date": cricket_main._match_date_iso(detail.get("start_time")),
+            "tournament": detail.get("tournament") or detail.get("series"),
+            "venue": detail.get("venue"),
+        }
+        postgres_store.save_fixtures([fixture], enqueue_webhook=False)
+        return jsonify({"success": True, "data": fixture})
+    except Exception:
+        logger.exception("Get Info failed for match_id=%s", match_id)
+        return jsonify({"success": False, "message": "Could not fetch or save match information"}), 500
+
+
+@app.route("/api/local-matches/<int:match_id>/start", methods=["POST"])
+def local_match_start(match_id):
+    """Start score collection only after an explicit Start action."""
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+    connection = postgres_store._connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("SELECT 1 FROM cricket_matches WHERE match_id=%s", (str(match_id),))
+        if not cursor.fetchone():
+            return jsonify({"success": False, "message": "Match is not saved locally. Press Get Info first."}), 404
+    finally:
+        connection.close()
+    with _discovery_ids_lock:
+        _manual_started_match_ids.add(int(match_id))
+    _refresh_selected_live_ids()
+    cricket_main.start_live_score_poller()
+    return jsonify({"success": True, "data": {"match_id": str(match_id), "started": True,
+        "message": "Score collection started; score changes will be saved locally."}})
+
+
 @app.route("/api/admin/catalog", methods=["GET"])
 def admin_catalog():
     if not postgres_store.database_configured():
@@ -230,6 +283,7 @@ cricket_main.extract_live_matches = _capture_live_fixtures
 _original_set_live_match_ids = cricket_main.set_live_match_ids
 _homepage_live_match_ids = set()
 _schedule_live_match_ids = set()
+_manual_started_match_ids = set()
 _discovery_ids_lock = Lock()
 
 
@@ -240,7 +294,7 @@ def _refresh_selected_live_ids():
         tournaments = {x.casefold() for x in selection["tournaments"]}
         explicit_ids = set(selection["match_ids"])
         with _discovery_ids_lock:
-            discovered = _homepage_live_match_ids | _schedule_live_match_ids
+            discovered = _homepage_live_match_ids | _schedule_live_match_ids | _manual_started_match_ids
         selected = []
         for match_id in discovered:
             if selection.get("all"):
