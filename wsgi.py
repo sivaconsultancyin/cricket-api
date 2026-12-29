@@ -162,7 +162,7 @@ def admin_catalog():
     try:
         cursor = connection.cursor()
         cursor.execute("""
-            SELECT match_id, tournament, status, match_date, format, team_a, team_b, fixture
+            SELECT match_id, tournament, status, match_date, format, team_a, team_b, venue, current_score, fixture
             FROM cricket_matches
             ORDER BY match_date DESC NULLS LAST, updated_at DESC
             LIMIT 3000
