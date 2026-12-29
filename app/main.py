@@ -487,12 +487,45 @@ def get_polled_match_detail(match_id, detailed=False):
     with _live_match_ids_lock:
         is_live = normalized_id in _live_match_ids
 
-    # A completed/non-live match is a read-only local lookup. Do not ask the
-    # provider to serve a live endpoint for a fixture that left the live feed.
+    # Prefer the durable local snapshot, but an exact Match ID must also
+    # resolve when it has not yet appeared in discovery or has left the live feed.
     if saved_is_final or not is_live:
         if saved and saved.get("title"):
             return {}, saved, None
-        return None, None, "match_not_live"
+
+        soup, data, error = fetch_match_detail(
+            normalized_id, lightweight=not detailed
+        )
+        if soup is None or not isinstance(data, dict) or not data.get("title"):
+            metadata_soup, metadata, metadata_error = fetch_match_metadata(normalized_id)
+            if metadata_soup is not None and isinstance(metadata, dict):
+                soup, data, error = metadata_soup, metadata, None
+                data.setdefault("status", "Unknown")
+
+        if soup is not None and isinstance(data, dict) and data.get("title"):
+            fixture = {
+                "id": str(normalized_id),
+                "match_id": str(normalized_id),
+                "title": data.get("title"),
+                "teams": (data.get("teams") or [])[:2],
+                "status": data.get("status") or "Unknown",
+                "match_format": data.get("match_format") or data.get("format"),
+                "start_time": data.get("start_time"),
+                "match_date": _match_date_iso(data.get("start_time")),
+                "tournament": data.get("tournament") or data.get("series"),
+                "venue": data.get("venue"),
+            }
+            try:
+                if postgres_store.database_configured():
+                    postgres_store.save_fixtures([fixture], enqueue_webhook=False)
+            except Exception:
+                logger.exception("Could not persist match metadata match_id=%s", normalized_id)
+            with _live_score_snapshots_lock:
+                _live_score_snapshots[normalized_id] = (
+                    soup, data, error, time.monotonic()
+                )
+            return soup, data, error
+        return None, None, error or "match_not_found"
 
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
