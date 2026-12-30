@@ -385,36 +385,17 @@ _discovery_ids_lock = Lock()
 
 
 def _refresh_selected_live_ids():
+    """Only matches explicitly started by a user may enter the score poller."""
     try:
-        selection = _load_admin_selection()
-        formats = {x.casefold() for x in selection["formats"]}
-        tournaments = {x.casefold() for x in selection["tournaments"]}
         with _discovery_ids_lock:
-            manual_ids = {str(x) for x in _manual_started_match_ids}
-            discovered = _homepage_live_match_ids | _schedule_live_match_ids | _manual_started_match_ids
-        explicit_ids = set(selection["match_ids"]) | manual_ids
-        selected = []
-        for match_id in discovered:
-            if selection.get("all"):
-                selected.append(match_id)
-                continue
-            fixture = _latest_fixtures.get(str(match_id), {})
-            fixture_format = str(fixture.get("match_format") or fixture.get("format") or "").casefold()
-            fixture_tournament = str(
-                fixture.get("tournament") or fixture.get("series") or fixture.get("series_name") or ""
-            ).casefold()
-            if str(match_id) in explicit_ids:
-                selected.append(match_id)
-                continue
-            format_ok = not formats or fixture_format in formats
-            tournament_ok = not tournaments or fixture_tournament in tournaments
-            if (formats or tournaments) and format_ok and tournament_ok:
-                selected.append(match_id)
-        _original_set_live_match_ids(sorted(set(selected)))
-        logger.info("Admin selection applied: discovered=%s selected_for_score_polling=%s",
-                    len(discovered), len(selected))
+            started_ids = sorted({int(x) for x in _manual_started_match_ids})
+        _original_set_live_match_ids(started_ids)
+        logger.info(
+            "Manual Start gate applied: started_matches=%s score_polling_matches=%s",
+            len(started_ids), len(started_ids),
+        )
     except Exception:
-        logger.exception("Could not apply Admin score selection")
+        logger.exception("Could not apply manual Start gate")
         _original_set_live_match_ids([])
 
 
@@ -922,14 +903,9 @@ cricket_main.fetch_match_detail = (
     else _fetch_with_cricbuzz_recovery
 )
 
-# Keep provider polling out of the web process when a dedicated Render
-# Background Worker is configured. Default to enabled for backwards
-# compatibility until CRICKET_BACKGROUND_WORKER=0 is set on the web service.
-if BACKGROUND_WORKER_ENABLED:
-    cricket_main.start_live_score_poller()
-else:
-    logger.info("Live-score background worker disabled in this web process")
-
+# Do not start score polling at process startup. The /start route is the
+# only entry point that starts the live-score poller after explicit user action.
+logger.info("Live-score poller is gated: waiting for an explicit match Start action")
 
 
 def _recover_final_results_loop():
@@ -988,9 +964,10 @@ def _discover_live_matches_loop():
 if BACKGROUND_WORKER_ENABLED:
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
-    Thread(target=_recover_final_results_loop, name="final-result-recovery", daemon=True).start()
-    Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
-    logger.info("Dedicated live score + scorecard push worker loops enabled")
+    # Final-result recovery fetches scores without a user Start action; disabled.
+    if _webhook_delivery_enabled():
+        Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
+    logger.info("Fixture discovery enabled; score polling waits for explicit Start")
 
 if _webhook_delivery_enabled() and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
     logger.info("BigDaddy webhook mode enabled by explicit opt-in; signed score push is active")
