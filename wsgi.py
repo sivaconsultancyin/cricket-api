@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Thread
 
 import requests
-from flask import jsonify, request, send_from_directory
+from flask import Response, jsonify, request, send_from_directory, stream_with_context
 
 from app import main as cricket_main
 from app.data_recovery import recover_match_data
@@ -26,21 +26,33 @@ def cricket_dashboard():
     return send_from_directory(os.path.join(os.path.dirname(__file__), "frontend"), "index.html")
 
 
-@app.route("/api/local-matches", methods=["GET"])
-def local_matches():
-    """Read locally stored fixtures/results without polling Cricbuzz from the UI."""
+def _local_matches_payload(status):
+    """Build one local PostgreSQL snapshot for both JSON and SSE clients."""
     if not postgres_store.database_configured():
-        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+        return {"success": False, "message": "Local PostgreSQL is not configured"}, 503
 
-    status = str(request.args.get("status", "live")).strip().lower()
+    status = str(status or "live").strip().lower()
     if status == "live":
-        condition = """(\n            LOWER(COALESCE(m.status, '')) LIKE '%live%'\n            OR EXISTS (\n                SELECT 1 FROM cricket_score_history AS sh\n                WHERE sh.match_id = m.match_id\n            )\n        )\n        AND r.match_id IS NULL\n        AND NOT (\n            LOWER(COALESCE(m.status, '')) ~\n                '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'\n            OR LOWER(COALESCE(m.current_score->>'status', '')) ~\n                '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'\n        )"""
+        condition = """(
+            LOWER(COALESCE(m.status, '')) LIKE '%live%'
+            OR EXISTS (
+                SELECT 1 FROM cricket_score_history AS sh
+                WHERE sh.match_id = m.match_id
+            )
+        )
+        AND r.match_id IS NULL
+        AND NOT (
+            LOWER(COALESCE(m.status, '')) ~
+                '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
+            OR LOWER(COALESCE(m.current_score->>'status', '')) ~
+                '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
+        )"""
     elif status == "upcoming":
         condition = "(LOWER(COALESCE(m.status, '')) LIKE '%upcoming%' OR LOWER(COALESCE(m.status, '')) LIKE '%preview%' OR LOWER(COALESCE(m.status, '')) LIKE '%scheduled%')"
     elif status in ("complete", "completed", "results"):
         condition = "r.match_id IS NOT NULL"
     else:
-        return jsonify({"success": False, "message": "status must be upcoming, live, or complete"}), 400
+        return {"success": False, "message": "status must be upcoming, live, or complete"}, 400
 
     connection = None
     cursor = None
@@ -61,15 +73,90 @@ def local_matches():
         )
         columns = [item[0] for item in cursor.description]
         matches = [dict(zip(columns, row)) for row in cursor.fetchall()]
-        return jsonify({"success": True, "data": {"matches": matches}})
+        return {"success": True, "data": {"matches": matches}}, 200
     except Exception:
         logger.exception("Could not read local matches for dashboard")
-        return jsonify({"success": False, "message": "Could not read local PostgreSQL matches"}), 500
+        return {"success": False, "message": "Could not read local PostgreSQL matches"}, 500
     finally:
         if cursor is not None:
             cursor.close()
         if connection is not None:
             connection.close()
+
+
+@app.route("/api/local-matches", methods=["GET"])
+def local_matches():
+    """Read locally stored fixtures/results without polling Cricbuzz from the UI."""
+    payload, status_code = _local_matches_payload(request.args.get("status", "live"))
+    return jsonify(payload), status_code
+
+
+@app.route("/api/local-matches/events", methods=["GET"])
+def local_match_events():
+    """Stream changed local match-list or scorecard snapshots using SSE."""
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+
+    status = str(request.args.get("status", "live")).strip().lower()
+    raw_match_id = request.args.get("match_id")
+    match_id = None
+    if raw_match_id:
+        try:
+            match_id = int(raw_match_id)
+            if match_id <= 0:
+                raise ValueError("match_id must be positive")
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "message": "match_id must be a positive integer"}), 400
+    elif status not in ("upcoming", "live", "complete", "completed", "results"):
+        return jsonify({"success": False, "message": "status must be upcoming, live, or complete"}), 400
+
+    def snapshot():
+        if match_id is not None:
+            saved = postgres_store.get_match_score(match_id)
+            if not saved:
+                return {"success": False, "message": "No score snapshot is saved locally yet", "data": {}}
+            return {"success": True, "data": saved}
+        payload, _ = _local_matches_payload(status)
+        return payload
+
+    @stream_with_context
+    def generate():
+        last_digest = None
+        last_heartbeat = time.monotonic()
+        yield "retry: 3000\\n\\n"
+        while True:
+            try:
+                payload = snapshot()
+                encoded = json.dumps(
+                    payload, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, default=str,
+                )
+                digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+                if digest != last_digest:
+                    data = json.dumps(
+                        payload, separators=(",", ":"), ensure_ascii=False, default=str,
+                    ).replace("\\n", "")
+                    yield "id: " + digest + "\\n" + "data: " + data + "\\n\\n"
+                    last_digest = digest
+                now = time.monotonic()
+                if now - last_heartbeat >= 20:
+                    yield ": keep-alive\\n\\n"
+                    last_heartbeat = now
+            except GeneratorExit:
+                raise
+            except Exception:
+                logger.exception("Local match SSE snapshot failed")
+            time.sleep(3)
+
+    return Response(
+        generate(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 postgres_store.initialize_database()
