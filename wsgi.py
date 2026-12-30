@@ -123,7 +123,7 @@ def local_match_events():
     def generate():
         last_digest = None
         last_heartbeat = time.monotonic()
-        yield "retry: 3000\\n\\n"
+        yield "retry: 3000\n\n"
         while True:
             try:
                 payload = snapshot()
@@ -135,12 +135,12 @@ def local_match_events():
                 if digest != last_digest:
                     data = json.dumps(
                         payload, separators=(",", ":"), ensure_ascii=False, default=str,
-                    ).replace("\\n", "")
-                    yield "id: " + digest + "\\n" + "data: " + data + "\\n\\n"
+                    ).replace("\n", "")
+                    yield "id: " + digest + "\n" + "data: " + data + "\n\n"
                     last_digest = digest
                 now = time.monotonic()
                 if now - last_heartbeat >= 20:
-                    yield ": keep-alive\\n\\n"
+                    yield ": keep-alive\n\n"
                     last_heartbeat = now
             except GeneratorExit:
                 raise
