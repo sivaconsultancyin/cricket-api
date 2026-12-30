@@ -218,8 +218,48 @@ def local_match_start(match_id):
         _manual_started_match_ids.add(int(match_id))
     _refresh_selected_live_ids()
     cricket_main.start_live_score_poller()
-    return jsonify({"success": True, "data": {"match_id": str(match_id), "started": True,
+    _start_manual_scorecard_poller(int(match_id))
+    return jsonify({"success": True, "data": {"match_id": str(match_id), "started": True, "score_polling": True, "scorecard_polling": True,
         "message": "Score collection started; score changes will be saved locally."}})
+
+
+# Explicit Start also runs a slower, full scorecard refresh alongside the
+# three-second lightweight live-score poller. Each worker is unique per match.
+_manual_scorecard_pollers = set()
+_manual_scorecard_lock = Lock()
+
+
+def _manual_scorecard_poll_loop(match_id):
+    while True:
+        with _manual_scorecard_lock:
+            if match_id not in _manual_scorecard_pollers:
+                return
+        try:
+            soup, score, error = cricket_main.fetch_match_detail(match_id)
+            if soup is None or not isinstance(score, dict):
+                logger.info("Manual scorecard refresh unavailable match_id=%s error=%s", match_id, error)
+            else:
+                status = str(score.get("status") or "").casefold()
+                if re.search(r"completed|complete|finished|result|abandoned|cancelled|no result|match over", status):
+                    with _manual_scorecard_lock:
+                        _manual_scorecard_pollers.discard(match_id)
+                    return
+        except Exception:
+            logger.exception("Manual scorecard polling failed match_id=%s", match_id)
+        time.sleep(15)
+
+
+def _start_manual_scorecard_poller(match_id):
+    with _manual_scorecard_lock:
+        if match_id in _manual_scorecard_pollers:
+            return
+        _manual_scorecard_pollers.add(match_id)
+    Thread(
+        target=_manual_scorecard_poll_loop,
+        args=(match_id,),
+        name="manual-scorecard-" + str(match_id),
+        daemon=True,
+    ).start()
 
 
 @app.route("/api/admin/catalog", methods=["GET"])
