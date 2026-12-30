@@ -61,24 +61,6 @@ def local_matches():
         )
         columns = [item[0] for item in cursor.description]
         matches = [dict(zip(columns, row)) for row in cursor.fetchall()]
-        selection = _load_admin_selection()
-        if not selection.get("all"):
-            formats = {str(x).casefold() for x in selection.get("formats", [])}
-            tournaments = {str(x).casefold() for x in selection.get("tournaments", [])}
-            selected_ids = set(selection.get("match_ids", []))
-            filtered = []
-            for match in matches:
-                match_id = str(match.get("match_id") or "")
-                if match_id in selected_ids:
-                    filtered.append(match)
-                    continue
-                match_format = str(match.get("format") or "").casefold()
-                tournament = str(match.get("tournament") or "").casefold()
-                format_ok = not formats or match_format in formats
-                tournament_ok = not tournaments or tournament in tournaments
-                if (formats or tournaments) and format_ok and tournament_ok:
-                    filtered.append(match)
-            matches = filtered
         return jsonify({"success": True, "data": {"matches": matches}})
     except Exception:
         logger.exception("Could not read local matches for dashboard")
@@ -92,69 +74,7 @@ def local_matches():
 
 postgres_store.initialize_database()
 
-# Admin-controlled score-polling selection. Fixtures are always discovered and
-# persisted; only selected matches are sent to the live score poller.
-if postgres_store.database_configured():
-    _admin_conn = postgres_store._connect()
-    try:
-        _admin_cursor = _admin_conn.cursor()
-        _admin_cursor.execute("""
-            CREATE TABLE IF NOT EXISTS cricket_admin_settings (
-                setting_key TEXT PRIMARY KEY,
-                setting_value JSONB NOT NULL DEFAULT '{}'::jsonb,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        _admin_conn.commit()
-    finally:
-        _admin_conn.close()
-
-
-def _load_admin_selection():
-    if not postgres_store.database_configured():
-        return {"all": False, "formats": [], "tournaments": [], "match_ids": []}
-    connection = postgres_store._connect()
-    try:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT setting_value FROM cricket_admin_settings WHERE setting_key='score_selection'"
-        )
-        row = cursor.fetchone()
-        value = row[0] if row else {}
-        if isinstance(value, str):
-            value = json.loads(value)
-        if not isinstance(value, dict):
-            value = {}
-        return {
-            "all": bool(value.get("all", False)),
-            "formats": [str(x) for x in value.get("formats", [])],
-            "tournaments": [str(x) for x in value.get("tournaments", [])],
-            "match_ids": [str(x) for x in value.get("match_ids", [])],
-        }
-    finally:
-        connection.close()
-
-
-def _save_admin_selection(value):
-    normalized = {
-        "all": bool(value.get("all", False)),
-        "formats": sorted({str(x).strip() for x in value.get("formats", []) if str(x).strip()}),
-        "tournaments": sorted({str(x).strip() for x in value.get("tournaments", []) if str(x).strip()}),
-        "match_ids": sorted({str(x).strip() for x in value.get("match_ids", []) if str(x).strip().isdigit()}),
-    }
-    connection = postgres_store._connect()
-    try:
-        cursor = connection.cursor()
-        cursor.execute("""
-            INSERT INTO cricket_admin_settings(setting_key, setting_value)
-            VALUES('score_selection', %s::jsonb)
-            ON CONFLICT(setting_key) DO UPDATE
-            SET setting_value=EXCLUDED.setting_value, updated_at=NOW()
-        """, (json.dumps(normalized),))
-        connection.commit()
-    finally:
-        connection.close()
-    return normalized
+# Shared admin settings table stores the optional Website navigation URL only.
 
 
 @app.route("/api/local-matches/<int:match_id>/scorecard", methods=["GET"])
@@ -260,44 +180,6 @@ def _start_manual_scorecard_poller(match_id):
         name="manual-scorecard-" + str(match_id),
         daemon=True,
     ).start()
-
-
-@app.route("/api/admin/catalog", methods=["GET"])
-def admin_catalog():
-    if not postgres_store.database_configured():
-        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
-    connection = postgres_store._connect()
-    try:
-        cursor = connection.cursor()
-        cursor.execute("""
-            SELECT match_id, tournament, status, match_date, format, team_a, team_b, venue, current_score, fixture
-            FROM cricket_matches
-            ORDER BY match_date DESC NULLS LAST, updated_at DESC
-            LIMIT 3000
-        """)
-        columns = [item[0] for item in cursor.description]
-        matches = [dict(zip(columns, row)) for row in cursor.fetchall()]
-        return jsonify({"success": True, "data": {
-            "matches": matches, "selection": _load_admin_selection()
-        }})
-    except Exception:
-        logger.exception("Could not load Admin match catalog")
-        return jsonify({"success": False, "message": "Could not load Admin catalog"}), 500
-    finally:
-        connection.close()
-
-
-@app.route("/api/admin/selection", methods=["POST"])
-def admin_save_selection():
-    if not postgres_store.database_configured():
-        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
-    payload = request.get_json(silent=True) or {}
-    selection = _save_admin_selection(payload)
-    _refresh_selected_live_ids()
-    return jsonify({"success": True, "data": {
-        "selection": selection, "polling_match_count": len(cricket_main._live_match_ids)
-    }})
-
 
 
 @app.route("/api/admin/website-link", methods=["GET"])
