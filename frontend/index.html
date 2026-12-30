@@ -67,6 +67,8 @@ function teamsOf(m){var f=m.fixture||{};var a=m.team_a||((f.teams||[])[0])||'Tea
 function titleOf(m){var f=m.fixture||{};return f.title||[teamsOf(m)[0],teamsOf(m)[1]].join(' vs ')}
 function scoreText(m){var s=m.final_score||m.current_score||{};if(typeof s==='string')return s;if(s.current_score)s=s.current_score;var team=s.team||s.batting_team||'';var runs=s.runs!=null?s.runs:s.total_runs;var wk=s.wickets!=null?s.wickets:s.total_wickets;var ov=s.overs!=null?s.overs:s.overs_completed;if(runs==null)return '';return (team?team+' · ':'')+runs+'/'+(wk==null?'–':wk)+(ov!=null?' ('+ov+')':'')}
 function dateText(m){return m.match_date||((m.fixture||{}).match_date)||((m.fixture||{}).start_time)||''}
+function localTodayKey(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function adminMatchDate(m){var raw=dateText(m);if(!raw)return '';var value=String(raw).trim();var dateOnly=value.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);if(dateOnly)return dateOnly[1]+'-'+dateOnly[2]+'-'+dateOnly[3];var d=new Date(value);if(isNaN(d.getTime()))return value.slice(0,10);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function render(){
 var q=$('search').value.trim().toLowerCase();
 var rows=cache.filter(function(m){return !q||(titleOf(m)+' '+teamsOf(m).join(' ')).toLowerCase().indexOf(q)>=0});
