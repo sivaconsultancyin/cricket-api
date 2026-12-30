@@ -55,7 +55,7 @@ class AdminSelectionTests(unittest.TestCase):
             wsgi._refresh_selected_live_ids()
         publish.assert_called_once_with([101, 103])
 
-    def test_dashboard_lists_only_selected_matches(self):
+    def test_dashboard_lists_all_saved_matches_without_admin_selection(self):
         rows = [
             ("101", "International", "Upcoming", None, "TEST", "A", "B", None, {}, None, None, None, None),
             ("102", "Franchise", "Upcoming", None, "T20", "C", "D", None, {}, None, None, None, None),
@@ -63,15 +63,12 @@ class AdminSelectionTests(unittest.TestCase):
         with (
             patch.object(wsgi.postgres_store, "database_configured", return_value=True),
             patch.object(wsgi.postgres_store, "_connect", return_value=_Connection(rows)),
-            patch.object(wsgi, "_load_admin_selection", return_value={
-                "all": False, "formats": ["TEST"], "tournaments": [], "match_ids": []
-            }),
         ):
             response = wsgi.app.test_client().get("/api/local-matches?status=upcoming")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             [match["match_id"] for match in response.get_json()["data"]["matches"]],
-            ["101"],
+            ["101", "102"],
         )
 
 
