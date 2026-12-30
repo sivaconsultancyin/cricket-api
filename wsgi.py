@@ -260,6 +260,48 @@ def admin_save_selection():
 
 
 
+@app.route("/api/admin/website-link", methods=["GET"])
+def admin_get_website_link():
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+    connection = postgres_store._connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT setting_value FROM cricket_admin_settings WHERE setting_key='website_link'"
+        )
+        row = cursor.fetchone()
+        value = row[0] if row else {}
+        if isinstance(value, str):
+            value = json.loads(value)
+        return jsonify({"success": True, "data": {"url": value.get("url", "") if isinstance(value, dict) else ""}})
+    finally:
+        connection.close()
+
+
+@app.route("/api/admin/website-link", methods=["POST"])
+def admin_save_website_link():
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+    payload = request.get_json(silent=True) or {}
+    url = str(payload.get("url") or "").strip()
+    if url and not re.match(r"^https?://[^\s]+$", url, re.IGNORECASE):
+        return jsonify({"success": False, "message": "Enter a valid http:// or https:// URL"}), 400
+    connection = postgres_store._connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("""
+            INSERT INTO cricket_admin_settings(setting_key, setting_value)
+            VALUES('website_link', %s::jsonb)
+            ON CONFLICT(setting_key) DO UPDATE
+            SET setting_value=EXCLUDED.setting_value, updated_at=NOW()
+        """, (json.dumps({"url": url}),))
+        connection.commit()
+        return jsonify({"success": True, "data": {"url": url}})
+    finally:
+        connection.close()
+
+
 _latest_fixtures = {}
 _last_pushed_hashes = {}
 _pending_webhooks = {}
