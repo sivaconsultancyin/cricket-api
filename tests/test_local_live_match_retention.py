@@ -67,6 +67,18 @@ class LocalLiveMatchRetentionTests(unittest.TestCase):
         self.assertIn(b'"match_id":12345', snapshot_event)
         self.assertIn(b'"runs":42', snapshot_event)
 
+    def test_upcoming_list_excludes_matches_before_database_today(self):
+        connection = _Connection()
+        with (
+            patch.object(wsgi.postgres_store, "database_configured", return_value=True),
+            patch.object(wsgi.postgres_store, "_connect", return_value=connection),
+        ):
+            response = wsgi.app.test_client().get("/api/local-matches?status=upcoming")
+
+        self.assertEqual(response.status_code, 200)
+        query = connection.cursor_instance.query
+        self.assertIn("COALESCE(m.match_date, NULLIF(m.fixture->>'match_date','')::date) >= CURRENT_DATE", query)
+
     def test_previously_scored_match_survives_temporary_non_live_status(self):
         connection = _Connection()
         with (
