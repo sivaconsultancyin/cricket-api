@@ -48,7 +48,7 @@ def _local_matches_payload(status):
                 '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
         )"""
     elif status == "upcoming":
-        condition = "(LOWER(COALESCE(m.status, '')) LIKE '%upcoming%' OR LOWER(COALESCE(m.status, '')) LIKE '%preview%' OR LOWER(COALESCE(m.status, '')) LIKE '%scheduled%')"
+        condition = "(LOWER(COALESCE(m.status, '')) LIKE '%upcoming%' OR LOWER(COALESCE(m.status, '')) LIKE '%preview%' OR LOWER(COALESCE(m.status, '')) LIKE '%scheduled%') AND COALESCE(m.match_date, NULLIF(m.fixture->>'match_date','')::date) >= CURRENT_DATE"
     elif status in ("complete", "completed", "results"):
         condition = "r.match_id IS NOT NULL"
     else:
