@@ -46,9 +46,6 @@ class LocalLiveMatchRetentionTests(unittest.TestCase):
         with (
             patch.object(wsgi.postgres_store, "database_configured", return_value=True),
             patch.object(wsgi.postgres_store, "_connect", return_value=connection),
-            patch.object(wsgi, "_load_admin_selection", return_value={
-                "all": True, "formats": [], "tournaments": [], "match_ids": []
-            }),
         ):
             response = wsgi.app.test_client().get("/api/local-matches?status=live")
 
