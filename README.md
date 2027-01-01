@@ -129,13 +129,15 @@ statistically calibrated forecast.
 
 This service uses Cricbuzz only; it does not call ESPN or any other cricket provider. When a match response contains null or empty fields, the recovery engine checks Cricbuzz match-commentary JSON and alternate Cricbuzz desktop/mobile scorecard, live-score, and match-facts pages. It merges recovered fields individually, preserves valid primary-source values, rejects pages whose canonical Match ID differs, and reports attempted sources, recovered fields, and unresolved fields in `data_recovery`. It never fabricates values.
 
-## Termux Android + local PostgreSQL (local-only)
+## Termux Android + local PostgreSQL + compact HTTPS push
 
 The supported Termux deployment stores cricket data on the Android phone.
-Cricbuzz is the only provider. BigDaddy does not receive pushes and does not
-need to poll this API. The Termux launcher forcibly sets
-`BIGDADDY_WEBHOOK_ENABLED=0`, even if an older `.env` file contains
-`BIGDADDY_WEBHOOK_ENABLED=1`.
+Cricbuzz is the only provider. BigDaddy never polls this API. When the HTTPS
+sender is explicitly enabled, the first Start action sends match ID and team
+names once. Later pushes happen only when the score metrics change and contain
+only score, run rate, wicket rate, strike rate, and win probability. The JSON
+envelope is gzip-compressed; failed events remain in the PostgreSQL outbox for
+retry. Requests are signed with HMAC-SHA256 and a timestamp.
 
 ### Install on Termux
 
@@ -148,9 +150,11 @@ bash .termux/install.sh
 ```
 
 Set `DATABASE_URL` in `$HOME/.config/cricket-api/.env` to the local Termux
-PostgreSQL database (the example uses the Termux user role). Do not configure
-BigDaddy webhook credentials; webhook delivery is disabled by the Termux
-launcher.
+PostgreSQL database (the example uses the Termux user role). After the BigDaddy
+receiver is deployed, set `BIGDADDY_WEBHOOK_ENABLED=1`,
+`BIGDADDY_WEBHOOK_URL=https://...`, and the same long random
+`BIGDADDY_WEBHOOK_SECRET` that will be configured on BigDaddy. Keep the flag
+at 0 until that receiver is deployed.
 
 Start the service:
 
