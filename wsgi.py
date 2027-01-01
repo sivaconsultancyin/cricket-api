@@ -71,6 +71,7 @@ def _local_matches_payload(status):
         cursor.execute(
             "SELECT m.match_id, m.tournament, m.status, m.match_date, m.format, "
             "m.team_a, m.team_b, m.current_score, m.fixture, m.updated_at, "
+            "m.score_collection_started, m.started_at, "
             "r.result, r.final_score, r.confirmed_at "
             "FROM cricket_matches AS m "
             "LEFT JOIN cricket_match_results AS r ON r.match_id = m.match_id "
@@ -241,6 +242,7 @@ def local_match_start(match_id):
                    )
             FROM cricket_matches AS m
             WHERE m.match_id=%s
+            FOR UPDATE
             """,
             (str(match_id),),
         )
@@ -265,6 +267,9 @@ def local_match_start(match_id):
             re.IGNORECASE,
         ):
             return jsonify({"success": False, "message": "Completed matches cannot be started for live polling."}), 409
+        already_started = bool(saved_match[3])
+        cursor.execute("UPDATE cricket_matches SET score_collection_started=TRUE, started_at=COALESCE(started_at,NOW()), updated_at=NOW() WHERE match_id=%s", (str(match_id),))
+        connection.commit()
     finally:
         connection.close()
     with _discovery_ids_lock:
@@ -272,8 +277,8 @@ def local_match_start(match_id):
     _refresh_selected_live_ids()
     cricket_main.start_live_score_poller()
     _start_manual_scorecard_poller(int(match_id))
-    return jsonify({"success": True, "data": {"match_id": str(match_id), "started": True, "score_polling": True, "scorecard_polling": True,
-        "message": "Score collection started; score changes will be saved locally."}})
+    return jsonify({"success": True, "data": {"match_id": str(match_id), "started": True, "already_started": already_started, "score_polling": True, "scorecard_polling": True,
+        "message": "Score collection is already active." if already_started else "Score collection started and saved locally."}})
 
 
 # Explicit Start also runs a slower, full scorecard refresh alongside the
@@ -313,6 +318,21 @@ def _start_manual_scorecard_poller(match_id):
         name="manual-scorecard-" + str(match_id),
         daemon=True,
     ).start()
+
+
+# Restore explicit Start selections from PostgreSQL after every API restart.
+try:
+    _restored_started_match_ids = postgres_store.get_started_match_ids()
+    with _discovery_ids_lock:
+        _manual_started_match_ids.update(_restored_started_match_ids)
+    if _restored_started_match_ids:
+        _refresh_selected_live_ids()
+        cricket_main.start_live_score_poller()
+        for _restored_match_id in _restored_started_match_ids:
+            _start_manual_scorecard_poller(_restored_match_id)
+        logger.info("Restored persistent Start state for %s unfinished matches", len(_restored_started_match_ids))
+except Exception:
+    logger.exception("Could not restore persistent Start selections")
 
 
 @app.route("/api/admin/website-link", methods=["GET"])

@@ -68,9 +68,13 @@ def initialize_database():
           last_fixture_hash TEXT,
           score_sequence BIGINT NOT NULL DEFAULT 0,
           event_sequence BIGINT NOT NULL DEFAULT 0,
+          score_collection_started BOOLEAN NOT NULL DEFAULT FALSE,
+          started_at TIMESTAMPTZ,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS score_collection_started BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_scorecard_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_fixture_hash TEXT;
         ALTER TABLE cricket_matches ADD COLUMN IF NOT EXISTS last_webhook_fixture_hash TEXT;
@@ -158,6 +162,32 @@ def _json(value):
     return json.dumps(value if value is not None else {}, ensure_ascii=False, separators=(",", ":"))
 
 
+
+def get_started_match_ids():
+    """Restore unfinished, explicitly started score collectors after process restart."""
+    if not database_configured():
+        return []
+    connection = _connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("""
+          SELECT m.match_id
+          FROM cricket_matches AS m
+          WHERE m.score_collection_started=TRUE
+            AND NOT EXISTS (
+              SELECT 1 FROM cricket_match_results AS r WHERE r.match_id=m.match_id
+            )
+            AND LOWER(COALESCE(m.status,'')) !~
+              '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
+            AND LOWER(COALESCE(m.current_score->>'status','')) !~
+              '(completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
+          ORDER BY started_at ASC NULLS LAST, match_id
+        """)
+        return [int(row[0]) for row in cursor.fetchall()]
+    finally:
+        connection.close()
+
+
 def get_match_score(match_id):
     """Read the last persisted fixture and score snapshot without provider I/O."""
     if not database_configured():
@@ -167,7 +197,8 @@ def get_match_score(match_id):
         cursor = connection.cursor()
         cursor.execute(
             """
-            SELECT match_id, status, format, team_a, team_b, fixture, current_score
+            SELECT match_id, status, format, team_a, team_b, fixture, current_score,
+                   score_collection_started, started_at
             FROM cricket_matches
             WHERE match_id = %s
             """,
@@ -198,6 +229,8 @@ def get_match_score(match_id):
             teams = [name for name in (row[3], row[4]) if name]
         data["teams"] = teams
         data["title"] = score.get("title") or fixture.get("title") or "Match"
+        data["score_collection_started"] = bool(row[7])
+        data["started_at"] = row[8].isoformat() if row[8] else None
         return data
     finally:
         connection.close()
