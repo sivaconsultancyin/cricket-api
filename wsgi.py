@@ -412,7 +412,7 @@ def _capture_live_fixtures(soup, *args, **kwargs):
             # Persist eligible cricket fixtures locally regardless of webhook state.
             # Test and softball are included; first-class is filtered by the scraper.
             postgres_store.save_fixtures(
-                matches, enqueue_webhook=_webhook_sender_configured()
+                matches, enqueue_webhook=False
             )
         except Exception:
             logger.exception("Could not persist discovered cricket fixtures")
@@ -532,7 +532,7 @@ def _schedule_snapshot_with_postgres():
             with _schedule_persist_lock:
                 if digest != _last_persisted_schedule_digest:
                     postgres_store.save_fixtures(
-                        eligible, enqueue_webhook=_webhook_sender_configured()
+                        eligible, enqueue_webhook=False
                     )
                     _last_persisted_schedule_digest = digest
     except Exception:
@@ -900,7 +900,7 @@ def _queue_live_score_payload(match_id, score):
     if postgres_store.database_configured():
         full_digest = hashlib.sha256(json.dumps(score, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
         result = postgres_store.persist_score_and_enqueue(
-            match_id, fixture, score, full_digest, enqueue_webhook=False, webhook_digest=direct_digest
+            match_id, fixture, score, full_digest, enqueue_webhook=False, webhook_digest=(direct_digest if direct_enabled else full_digest)
         )
         if direct_enabled and result.get("push_changed"):
             payload = dict(metrics)
