@@ -129,15 +129,15 @@ statistically calibrated forecast.
 
 This service uses Cricbuzz only; it does not call ESPN or any other cricket provider. When a match response contains null or empty fields, the recovery engine checks Cricbuzz match-commentary JSON and alternate Cricbuzz desktop/mobile scorecard, live-score, and match-facts pages. It merges recovered fields individually, preserves valid primary-source values, rejects pages whose canonical Match ID differs, and reports attempted sources, recovered fields, and unresolved fields in `data_recovery`. It never fabricates values.
 
-## Termux Android + local PostgreSQL + compact HTTPS push
+## Termux Android + local PostgreSQL + direct BigDaddy HTTPS POST
 
 The supported Termux deployment stores cricket data on the Android phone.
 Cricbuzz is the only provider. BigDaddy never polls this API. When the HTTPS
 sender is explicitly enabled, the first Start action sends match ID and team
 names once. Later pushes happen only when the score metrics change and contain
-only score, run rate, wicket rate, strike rate, and win probability. The JSON
-envelope is gzip-compressed; failed events remain in the PostgreSQL outbox for
-retry. Requests are signed with HMAC-SHA256 and a timestamp.
+only score, run rate, wicket rate, strike rate, and win probability. The JSON body is gzip-compressed and signed with HMAC-SHA256 plus a timestamp.
+There is no webhook delivery loop, webhook outbox enqueue, or retry queue in
+this direct POST flow.
 
 ### Install on Termux
 
@@ -176,9 +176,8 @@ when it is offline, provider polling resumes after connectivity returns.
 - `cricket_score_history` and `cricket_match_results`: distinct score
   transitions and final results.
 - `cricket_sync_checkpoints`: restart/reconciliation checkpoints.
-- Legacy `cricket_webhook_outbox` and `cricket_webhook_attempts` tables may
-  remain in the schema for compatibility, but the Termux launcher does not
-  enqueue or deliver new webhook events.
+- Existing legacy webhook tables may remain in older local databases; this
+  direct POST flow does not enqueue or deliver webhook events.
 
 Live score polling runs in the background worker; upcoming fixtures refresh
 hourly; stale/completed matches are not continuously polled. Scorecards are
