@@ -48,13 +48,7 @@ class LiveScorePriorityTests(unittest.TestCase):
         with wsgi._webhook_queue_lock:
             pending = wsgi._pending_webhooks.get("123:live_score")
         self.assertIsNotNone(pending)
-        compact = {key: value for key, value in score.items() if key not in {
-            "batting", "bowling", "innings", "innings_scores", "extras",
-            "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details",
-        }}
-        self.assertEqual(pending["digest"], wsgi._webhook_envelope(
-            123, wsgi._latest_fixtures["123"], compact, "test-secret", event_type="live_score"
-        )[3])
+        self.assertEqual(pending["digest"], wsgi._live_score_digest(123, score))
 
 
     def test_early_score_is_queued_before_recovery_and_full_scorecard_supersedes_it(self):
@@ -83,13 +77,7 @@ class LiveScorePriorityTests(unittest.TestCase):
         def inspect_early_then_recover(_match_id, score):
             with wsgi._webhook_queue_lock:
                 pending = dict(wsgi._pending_webhooks["123:live_score"])
-            compact_early = {key: value for key, value in early.items() if key not in {
-                "batting", "bowling", "innings", "innings_scores", "extras",
-                "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details",
-            }}
-            self.assertEqual(pending["digest"], wsgi._webhook_envelope(
-                123, wsgi._latest_fixtures["123"], compact_early, "test-secret", event_type="live_score"
-            )[3])
+            self.assertEqual(pending["digest"], wsgi._live_score_digest(123, early))
             return full
 
         with patch.dict(os.environ, {
@@ -103,13 +91,7 @@ class LiveScorePriorityTests(unittest.TestCase):
 
         with wsgi._webhook_queue_lock:
             pending = wsgi._pending_webhooks["123:live_score"]
-        compact_full = {key: value for key, value in full.items() if key not in {
-            "batting", "bowling", "innings", "innings_scores", "extras",
-            "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details",
-        }}
-        self.assertEqual(pending["digest"], wsgi._webhook_envelope(
-            123, wsgi._latest_fixtures["123"], compact_full, "test-secret", event_type="live_score"
-        )[3])
+        self.assertEqual(pending["digest"], wsgi._live_score_digest(123, full))
         self.assertNotIn("123:scorecard", wsgi._pending_webhooks)
 
     def test_full_queue_does_not_evict_existing_live_match_updates(self):

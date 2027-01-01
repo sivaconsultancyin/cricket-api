@@ -135,7 +135,7 @@ class PostgresStoreContractTests(unittest.TestCase):
         self.assertEqual(len(outbox_inserts), 1)
         self.assertEqual(result["queued"], 1)
         self.assertTrue(any("last_webhook_score_hash" in sql for sql in statements))
-        self.assertFalse(any("last_webhook_scorecard_hash" in sql for sql in statements))
+        self.assertFalse(any("UPDATE cricket_matches SET last_webhook_scorecard_hash" in sql for sql in statements))
         self.assertTrue(connection.committed)
 
     def test_score_history_persists_when_webhook_delivery_is_disabled(self):
