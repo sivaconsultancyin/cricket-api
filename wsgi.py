@@ -121,9 +121,13 @@ def local_match_events():
 
     @stream_with_context
     def generate():
-        last_digest = None
+        # EventSource sends Last-Event-ID when reconnecting. Reuse that digest
+        # so a reconnect does not download the same large match-list snapshot.
+        last_digest = request.headers.get("Last-Event-ID") or None
         last_heartbeat = time.monotonic()
-        yield "retry: 3000\n\n"
+        # Back off reconnect storms on mobile networks; keep the stream alive
+        # with comments so proxies do not treat it as idle.
+        yield "retry: 10000\n\n"
         while True:
             try:
                 payload = snapshot()
@@ -139,7 +143,7 @@ def local_match_events():
                     yield "id: " + digest + "\n" + "data: " + data + "\n\n"
                     last_digest = digest
                 now = time.monotonic()
-                if now - last_heartbeat >= 20:
+                if now - last_heartbeat >= 10:
                     yield ": keep-alive\n\n"
                     last_heartbeat = now
             except GeneratorExit:
