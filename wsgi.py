@@ -270,34 +270,24 @@ def local_match_start(match_id):
         ):
             return jsonify({"success": False, "message": "Completed matches cannot be started for live polling."}), 409
         already_started = bool(saved_match[3])
+        start_payload = None
         if not already_started:
-            if _webhook_sender_configured():
-                fixture_data = saved_match[6] or {}
-                if isinstance(fixture_data, str):
-                    try:
-                        fixture_data = json.loads(fixture_data)
-                    except (TypeError, ValueError):
-                        fixture_data = {}
-                teams = fixture_data.get("teams") or []
-                team_a = saved_match[4] or (teams[0] if len(teams) > 0 else None)
-                team_b = saved_match[5] or (teams[1] if len(teams) > 1 else None)
-                event_sequence = int(saved_match[7] or 0) + 1
-                event_id = str(postgres_store.uuid.uuid4())
-                start_payload = {"match_id": str(match_id), "event_type": "match_started",
-                                 "event_id": event_id, "sequence": event_sequence,
-                                 "team_a": team_a, "team_b": team_b}
-                encoded = base64.b64encode(json.dumps(start_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).decode("ascii")
-                envelope = json.dumps({"payload": encoded}, separators=(",", ":"))
-                digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()
-                cursor.execute("""
-                    INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,envelope)
-                    VALUES(%s,%s,%s,'match_started',%s,%s)
-                """, (event_id, str(match_id), event_sequence, digest, envelope))
-                cursor.execute("UPDATE cricket_matches SET event_sequence=%s WHERE match_id=%s",
-                               (event_sequence, str(match_id)))
+            fixture_data = saved_match[6] or {}
+            if isinstance(fixture_data, str):
+                try:
+                    fixture_data = json.loads(fixture_data)
+                except (TypeError, ValueError):
+                    fixture_data = {}
+            teams = fixture_data.get("teams") or []
+            team_a = saved_match[4] or (teams[0] if len(teams) > 0 else None)
+            team_b = saved_match[5] or (teams[1] if len(teams) > 1 else None)
+            start_payload = {"match_id": str(match_id), "event_type": "match_started",
+                             "team_a": team_a, "team_b": team_b}
             cursor.execute("UPDATE cricket_matches SET score_collection_started=TRUE, started_at=COALESCE(started_at,NOW()), updated_at=NOW() WHERE match_id=%s",
                            (str(match_id),))
         connection.commit()
+        if start_payload is not None:
+            _send_direct_score_payload(start_payload)
     finally:
         connection.close()
     with _discovery_ids_lock:
@@ -863,8 +853,36 @@ def _webhook_delivery_loop():
         time.sleep(0.25)
 
 
+def _direct_score_push_configured():
+    url = os.environ.get("BIGDADDY_SCORE_PUSH_URL", "").strip()
+    secret = os.environ.get("BIGDADDY_SCORE_PUSH_SECRET", "").strip()
+    return url.lower().startswith("https://") and bool(secret)
+
+
+def _send_direct_score_payload(payload):
+    """Send compact gzip-compressed HTTPS JSON directly to the BigDaddy backend."""
+    if not _direct_score_push_configured():
+        return False
+    url = os.environ.get("BIGDADDY_SCORE_PUSH_URL", "").strip()
+    secret = os.environ.get("BIGDADDY_SCORE_PUSH_SECRET", "").strip()
+    body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    timestamp = str(int(time.time()))
+    signature = hmac.new(secret.encode("utf-8"), timestamp.encode("ascii") + b"." + body, hashlib.sha256).hexdigest()
+    headers = {"Content-Type": "application/json", "Content-Encoding": "gzip",
+               "X-Cricket-Timestamp": timestamp, "X-Cricket-Signature": "sha256=" + signature}
+    try:
+        response = requests.post(url, data=gzip.compress(body), headers=headers, timeout=3)
+        response.raise_for_status()
+        logger.info("BigDaddy direct POST delivered event_type=%s match_id=%s compressed_bytes=%s",
+                    payload.get("event_type"), payload.get("match_id"), len(gzip.compress(body)))
+        return True
+    except requests.RequestException as exc:
+        logger.warning("BigDaddy direct POST failed match_id=%s error=%s", payload.get("match_id"), exc)
+        return False
+
+
 def _queue_live_score_payload(match_id, score):
-    """Persist full local score, but push only changed compact metrics."""
+    """Persist the full local snapshot; POST only when compact metrics change."""
     if not isinstance(score, dict) or not _has_live_score_evidence(score):
         return False
     fixture = _latest_fixtures.get(str(match_id)) or {"id": str(match_id), "title": score.get("title"), "teams": score.get("teams") or [], "status": score.get("status"), "match_format": score.get("match_format"), "start_time": score.get("start_time")}
@@ -876,27 +894,32 @@ def _queue_live_score_payload(match_id, score):
         score["status"] = "COMPLETED"
     if not is_confirmed_live_match(score, fixture) and not is_final:
         return False
-    webhook_configured = _webhook_sender_configured()
+    metrics = _score_metrics_payload(match_id, score)
+    direct_digest = hashlib.sha256(json.dumps(metrics, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    direct_enabled = _direct_score_push_configured()
     if postgres_store.database_configured():
-        live_digest = _live_score_digest(match_id, score)
-        metrics = _score_metrics_payload(match_id, score)
-        encoded = base64.b64encode(json.dumps(metrics, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).decode("ascii")
-        live_envelope = json.dumps({"payload": encoded}, separators=(",", ":"))
-        result = postgres_store.persist_score_and_enqueue(match_id, fixture, score, live_digest,
-            live_envelope=live_envelope, webhook_digest=live_digest, enqueue_webhook=webhook_configured)
-        logger.info("PostgreSQL score transition match_id=%s persisted=%s queued=%s sequence=%s", match_id, result["persisted"], result["queued"], result["sequence"])
-        return bool(result["persisted"] or result["queued"])
-    if not webhook_configured:
+        full_digest = hashlib.sha256(json.dumps(score, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        result = postgres_store.persist_score_and_enqueue(
+            match_id, fixture, score, full_digest, enqueue_webhook=False, webhook_digest=direct_digest
+        )
+        if direct_enabled and result.get("push_changed"):
+            payload = dict(metrics)
+            payload["event_type"] = "live_score"
+            _send_direct_score_payload(payload)
+        logger.info("PostgreSQL score persisted match_id=%s changed=%s direct_push_changed=%s sequence=%s",
+                    match_id, result["persisted"], result.get("push_changed"), result["sequence"])
+        return bool(result["persisted"] or result.get("push_changed"))
+    if not direct_enabled:
         return False
-    secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    _, live_body, live_headers, live_digest = _webhook_envelope(match_id, fixture, score, secret)
-    live_key = str(match_id) + ":live_score"
+    key = str(match_id) + ":direct_score"
     with _webhook_queue_lock:
-        live_pending = _pending_webhooks.get(live_key)
-        live_done = _last_pushed_hashes.get(live_key) == live_digest
-    if not live_done and not (live_pending and live_pending.get("digest") == live_digest):
-        return _enqueue_webhook(match_id, live_body, live_headers, live_digest, event_type="live_score")
-    return False
+        if _last_pushed_hashes.get(key) == direct_digest:
+            return False
+        _last_pushed_hashes[key] = direct_digest
+    payload = dict(metrics)
+    payload["event_type"] = "live_score"
+    return _send_direct_score_payload(payload)
+
 
 def _push_score_when_changed(match_id, *args, **kwargs):
     # Publish the first usable scorecard JSON immediately, before the separate
@@ -991,14 +1014,12 @@ if BACKGROUND_WORKER_ENABLED:
     from threading import Thread
     Thread(target=_discover_live_matches_loop, name="live-match-discovery", daemon=True).start()
     # Final-result recovery fetches scores without a user Start action; disabled.
-    if _webhook_delivery_enabled():
-        Thread(target=_webhook_delivery_loop, name="priority-score-webhook-delivery", daemon=True).start()
     logger.info("Fixture discovery enabled; score polling waits for explicit Start")
 
-if _webhook_delivery_enabled() and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip() and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
-    logger.info("BigDaddy webhook mode enabled by explicit opt-in; signed score push is active")
+if _direct_score_push_configured():
+    logger.info("BigDaddy direct HTTPS POST enabled")
 else:
-    logger.warning("BigDaddy webhook mode disabled; set BIGDADDY_WEBHOOK_ENABLED=1 only after receiver migration and deployment")
+    logger.info("BigDaddy direct HTTPS POST disabled; configure BIGDADDY_SCORE_PUSH_URL and BIGDADDY_SCORE_PUSH_SECRET")
 
 
 if __name__ == "__main__":
