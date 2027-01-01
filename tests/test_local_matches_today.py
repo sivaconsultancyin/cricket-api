@@ -10,7 +10,7 @@ class _Cursor:
     def __init__(self):
         self.query = ""
 
-    def execute(self, query):
+    def execute(self, query, params=None):
         self.query = query
 
     def fetchall(self):
@@ -34,7 +34,7 @@ class _Connection:
 class LocalMatchesTodayTests(unittest.TestCase):
     @patch("wsgi.postgres_store.database_configured", return_value=True)
     @patch("wsgi.postgres_store._connect")
-    def test_live_feed_includes_scheduled_matches_for_india_today(
+    def test_live_feed_does_not_promote_scheduled_matches_for_india_today(
         self, connect, _configured
     ):
         connection = _Connection()
@@ -44,13 +44,12 @@ class LocalMatchesTodayTests(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(payload["success"])
-        self.assertIn(
-            "(NOW() AT TIME ZONE 'Asia/Kolkata')::date",
-            connection.cursor_instance.query,
-        )
-        self.assertIn("m.match_date", connection.cursor_instance.query)
-        self.assertIn("r.match_id IS NULL", connection.cursor_instance.query)
-        self.assertIn("ORDER BY CASE WHEN", connection.cursor_instance.query)
+        query = connection.cursor_instance.query
+        self.assertNotIn("(NOW() AT TIME ZONE 'Asia/Kolkata')::date", query)
+        self.assertIn("m.current_score->>'status'", query)
+        self.assertIn("r.match_id IS NULL", query)
+        self.assertIn("ORDER BY CASE WHEN", query)
+        self.assertIn("upcoming|preview|scheduled", query)
 
 
 if __name__ == "__main__":

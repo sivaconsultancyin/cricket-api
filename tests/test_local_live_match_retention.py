@@ -94,7 +94,9 @@ class LocalLiveMatchRetentionTests(unittest.TestCase):
         self.assertIn("EXISTS", query)
         self.assertIn("cricket_score_history", query)
         self.assertIn("m.current_score->>'status'", query)
+        self.assertIn("upcoming|preview|scheduled", query)
         self.assertIn("r.match_id IS NULL", query)
+        self.assertNotIn("(NOW() AT TIME ZONE 'Asia/Kolkata')::date", query)
 
 
 if __name__ == "__main__":

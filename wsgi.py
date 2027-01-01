@@ -34,15 +34,20 @@ def _local_matches_payload(status):
     status = str(status or "live").strip().lower()
     if status == "live":
         condition = """(
-            LOWER(COALESCE(m.status, '')) LIKE '%live%'
-            OR EXISTS (
-                SELECT 1 FROM cricket_score_history AS sh
-                WHERE sh.match_id = m.match_id
+            LOWER(COALESCE(m.status, '')) ~
+                '(live|in[[:space:]_]+progress|innings?[[:space:]_]+break|stumps|lunch|tea|drinks|bad[[:space:]]+light|rain[[:space:]]+delay)'
+            OR LOWER(COALESCE(m.current_score->>'status', '')) ~
+                '(live|in[[:space:]_]+progress|innings?[[:space:]_]+break|stumps|lunch|tea|drinks|bad[[:space:]]+light|rain[[:space:]]+delay)'
+            OR (
+                EXISTS (
+                    SELECT 1 FROM cricket_score_history AS sh
+                    WHERE sh.match_id = m.match_id
+                )
+                AND LOWER(COALESCE(m.status, '')) !~
+                    '(upcoming|preview|scheduled|completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
+                AND LOWER(COALESCE(m.current_score->>'status', '')) !~
+                    '(upcoming|preview|scheduled|completed|complete|finished|result|won|drawn|abandoned|cancelled|no[[:space:]]+result|match[[:space:]]+over)'
             )
-            OR COALESCE(
-                m.match_date,
-                NULLIF(m.fixture->>'match_date', '')::date
-            ) = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
         )
         AND r.match_id IS NULL
         AND NOT (
@@ -73,7 +78,7 @@ def _local_matches_payload(status):
             + ("ORDER BY COALESCE(m.match_date, NULLIF(m.fixture->>'match_date','')::date) ASC NULLS LAST, "
                "NULLIF(m.fixture->>'start_time','') ASC NULLS LAST, m.team_a ASC, m.team_b ASC LIMIT 200"
                if status == "upcoming" else
-               "ORDER BY CASE WHEN LOWER(COALESCE(m.status, '')) LIKE '%live%' THEN 0 ELSE 1 END, "
+               "ORDER BY CASE WHEN (LOWER(COALESCE(m.status, '')) ~ '(live|in[[:space:]_]+progress|innings?[[:space:]_]+break|stumps|lunch|tea|drinks|bad[[:space:]]+light|rain[[:space:]]+delay)' OR LOWER(COALESCE(m.current_score->>'status', '')) ~ '(live|in[[:space:]_]+progress|innings?[[:space:]_]+break|stumps|lunch|tea|drinks|bad[[:space:]]+light|rain[[:space:]]+delay)') THEN 0 ELSE 1 END, "
                "NULLIF(m.fixture->>'start_time','') ASC NULLS LAST, m.updated_at DESC LIMIT 200"
                if status == "live" else
                "ORDER BY COALESCE(r.confirmed_at, m.updated_at) DESC LIMIT 200")
@@ -227,9 +232,39 @@ def local_match_start(match_id):
     connection = postgres_store._connect()
     try:
         cursor = connection.cursor()
-        cursor.execute("SELECT 1 FROM cricket_matches WHERE match_id=%s", (str(match_id),))
-        if not cursor.fetchone():
+        cursor.execute(
+            """
+            SELECT m.status, m.current_score,
+                   EXISTS (
+                       SELECT 1 FROM cricket_match_results AS r
+                       WHERE r.match_id = m.match_id
+                   )
+            FROM cricket_matches AS m
+            WHERE m.match_id=%s
+            """,
+            (str(match_id),),
+        )
+        saved_match = cursor.fetchone()
+        if not saved_match:
             return jsonify({"success": False, "message": "Match is not saved locally. Press Get Info first."}), 404
+        saved_status = str(saved_match[0] or "").strip()
+        saved_score = saved_match[1] if isinstance(saved_match[1], dict) else {}
+        if isinstance(saved_match[1], str):
+            try:
+                saved_score = json.loads(saved_match[1])
+            except (TypeError, ValueError):
+                saved_score = {}
+        terminal_text = " ".join((
+            saved_status,
+            str(saved_score.get("status") or ""),
+            str(saved_score.get("result") or ""),
+        ))
+        if saved_match[2] or re.search(
+            r"\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\s+result|match\s+over)\b",
+            terminal_text,
+            re.IGNORECASE,
+        ):
+            return jsonify({"success": False, "message": "Completed matches cannot be started for live polling."}), 409
     finally:
         connection.close()
     with _discovery_ids_lock:

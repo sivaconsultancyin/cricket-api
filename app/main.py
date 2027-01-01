@@ -453,6 +453,9 @@ logger = logging.getLogger(__name__)
 # alternating the live/score phase. The two public routes share this snapshot.
 _live_match_ids = []
 _live_match_ids_lock = Lock()
+# Completed matches are removed from the active poller and cannot be re-added
+# by a later discovery refresh during this process lifetime.
+_completed_live_match_ids = set()
 # Final-result lookups are separate from the live-only score cache. Keep terminal
 # scorecards briefly so backend retries do not repeatedly scrape Cricbuzz.
 _final_result_snapshots = {}
@@ -475,9 +478,47 @@ def set_live_match_ids(match_ids):
         except (TypeError, ValueError):
             continue
     with _live_match_ids_lock:
-        _live_match_ids[:] = list(dict.fromkeys(normalized))
+        _live_match_ids[:] = [
+            match_id for match_id in dict.fromkeys(normalized)
+            if match_id not in _completed_live_match_ids
+        ]
     if normalized:
         _poller_wakeup.set()
+
+
+def is_terminal_match_snapshot(data):
+    """Return true when provider status/result confirms that a match is over."""
+    if not isinstance(data, dict):
+        return False
+    terminal_text = " ".join(
+        str(data.get(key) or "")
+        for key in ("status", "result", "match_result", "state", "match_status")
+    )
+    return bool(re.search(
+        r"\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\s+result|match\s+over)\b",
+        terminal_text,
+        re.IGNORECASE,
+    ))
+
+
+def mark_live_match_completed(match_id):
+    """Stop future three-second score refreshes for a confirmed completed match."""
+    try:
+        normalized_id = int(match_id)
+    except (TypeError, ValueError):
+        return False
+    with _live_match_ids_lock:
+        _completed_live_match_ids.add(normalized_id)
+        _live_match_ids[:] = [
+            current_id for current_id in _live_match_ids
+            if current_id != normalized_id
+        ]
+    logger.info(
+        "Live-score polling stopped for completed match_id=%s remaining_live_matches=%s",
+        normalized_id,
+        len(_live_match_ids),
+    )
+    return True
 
 
 def get_polled_match_detail(match_id, detailed=False):
@@ -610,6 +651,13 @@ def _live_score_poll_loop():
                 if soup is not None and data:
                     with _live_score_snapshots_lock:
                         _live_score_snapshots[match_id] = (soup, data, error, time.monotonic())
+                    if is_terminal_match_snapshot(data):
+                        mark_live_match_completed(match_id)
+                        logger.info(
+                            "Provider confirmed final result; match removed from live polling match_id=%s status=%s",
+                            match_id, data.get("status"),
+                        )
+                        return True
                     logger.info(
                         "Provider score refreshed match_id=%s score=%s",
                         match_id, data.get("current_score")
