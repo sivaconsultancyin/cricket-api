@@ -613,20 +613,43 @@ def _score_metrics_payload(match_id, score):
     current = score.get("current_score")
     if isinstance(current, dict):
         score_text = current.get("text") or current.get("score")
+        current_runs = current.get("runs", score.get("runs"))
+        current_wickets = current.get("wickets", score.get("wickets", score.get("total_wickets")))
+        current_overs = current.get("overs", score.get("overs_completed", score.get("overs")))
     else:
         score_text = current
+        current_runs = score.get("runs")
+        current_wickets = score.get("wickets", score.get("total_wickets"))
+        current_overs = score.get("overs_completed", score.get("overs"))
     score_text = score_text or score.get("score_text")
-    if not score_text and score.get("runs") is not None:
-        wickets = score.get("wickets", score.get("total_wickets"))
-        overs = score.get("overs_completed", score.get("overs"))
-        score_text = str(score.get("runs")) + "/" + str(wickets if wickets is not None else "-")
-        if overs not in (None, ""):
-            score_text += " (" + str(overs) + " ov)"
+    if not score_text and current_runs is not None:
+        score_text = str(current_runs) + "/" + str(current_wickets if current_wickets is not None else "-")
+        if current_overs not in (None, ""):
+            score_text += " (" + str(current_overs) + " ov)"
+    run_rate = score.get("run_rate", score.get("current_run_rate", score.get("rr")))
+    wicket_rate = score.get("wicket_rate", score.get("wickets_per_over"))
+    if wicket_rate is None and current_wickets is not None and current_overs not in (None, ""):
+        try:
+            overs_text = str(current_overs)
+            if "." in overs_text:
+                whole, balls_part = overs_text.split(".", 1)
+                legal_balls = int(whole) * 6 + int(balls_part[:1])
+            else:
+                legal_balls = int(float(overs_text) * 6)
+            if legal_balls > 0:
+                wicket_rate = round(float(current_wickets) / (legal_balls / 6), 3)
+        except (TypeError, ValueError, ZeroDivisionError):
+            wicket_rate = None
+    batting = score.get("batting") or []
+    strike_rate = score.get("strike_rate", score.get("current_strike_rate"))
+    if strike_rate is None and batting and isinstance(batting[0], dict):
+        striker = batting[0]
+        strike_rate = striker.get("sr")
+        if strike_rate is None and striker.get("balls") not in (None, 0):
+            strike_rate = round(float(striker.get("runs") or 0) * 100 / float(striker["balls"]), 2)
     return {
         "match_id": str(match_id), "event_type": "live_score", "score": score_text,
-        "run_rate": score.get("run_rate", score.get("current_run_rate", score.get("rr"))),
-        "wicket_rate": score.get("wicket_rate", score.get("wickets_per_over")),
-        "strike_rate": score.get("strike_rate", score.get("current_strike_rate")),
+        "run_rate": run_rate, "wicket_rate": wicket_rate, "strike_rate": strike_rate,
         "win_probability": score.get("win_probability", score.get("winProbability", score.get("team_win_probability"))),
     }
 
