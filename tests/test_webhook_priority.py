@@ -51,14 +51,25 @@ class WebhookPriorityTests(unittest.TestCase):
         payload = json.loads(base64.b64decode(envelope["payload"]))
         return payload["event_type"]
 
-    def test_webhook_sender_requires_explicit_enable_flag(self):
+    def test_webhook_sender_requires_explicit_enable_flag_and_https(self):
         with patch.dict(os.environ, {
             "BIGDADDY_WEBHOOK_URL": "https://example.test/webhook",
             "BIGDADDY_WEBHOOK_SECRET": "test-secret",
         }, clear=True):
             self.assertFalse(wsgi._webhook_delivery_enabled())
-        with patch.dict(os.environ, {"BIGDADDY_WEBHOOK_ENABLED": "1"}, clear=True):
+        with patch.dict(os.environ, {
+            "BIGDADDY_WEBHOOK_ENABLED": "1",
+            "BIGDADDY_WEBHOOK_URL": "http://example.test/webhook",
+            "BIGDADDY_WEBHOOK_SECRET": "test-secret",
+        }, clear=True):
+            self.assertFalse(wsgi._webhook_sender_configured())
+        with patch.dict(os.environ, {
+            "BIGDADDY_WEBHOOK_ENABLED": "1",
+            "BIGDADDY_WEBHOOK_URL": "https://example.test/webhook",
+            "BIGDADDY_WEBHOOK_SECRET": "test-secret",
+        }, clear=True):
             self.assertTrue(wsgi._webhook_delivery_enabled())
+            self.assertTrue(wsgi._webhook_sender_configured())
 
     @patch.object(wsgi.requests, "post", side_effect=wsgi.requests.ConnectionError("temporary 503"))
     def test_webhook_retry_uses_bounded_backoff_and_stops_after_five_attempts(self, post):

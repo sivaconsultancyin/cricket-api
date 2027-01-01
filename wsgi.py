@@ -836,10 +836,11 @@ def _webhook_delivery_enabled():
 
 
 def _webhook_sender_configured():
-    """Return true only when the sender has explicit enablement and credentials."""
+    """Require explicit enablement, HTTPS, and signing credentials."""
+    webhook_url = os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip().lower()
     return bool(
         _webhook_delivery_enabled()
-        and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
+        and webhook_url.startswith("https://")
         and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
     )
 
@@ -850,8 +851,8 @@ def _webhook_delivery_loop():
     if not _webhook_delivery_enabled():
         logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_ENABLED is not enabled")
         return
-    if not webhook_url:
-        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL missing")
+    if not webhook_url.lower().startswith("https://"):
+        logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_URL must use HTTPS")
         return
     if not os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip():
         logger.warning("Score webhook delivery loop disabled: BIGDADDY_WEBHOOK_SECRET missing")
