@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app import main
+import wsgi
 
 
 class TerminalMatchPollingTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class TerminalMatchPollingTests(unittest.TestCase):
     def test_discovery_cannot_readd_completed_match(self):
         main.mark_live_match_completed(123)
 
-        main.set_live_match_ids([123, 789])
+        wsgi._original_set_live_match_ids([123, 789])
 
         self.assertEqual(main._live_match_ids, [789])
 
