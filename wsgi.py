@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import gzip
 import json
 import logging
 import os
@@ -239,7 +240,8 @@ def local_match_start(match_id):
                    EXISTS (
                        SELECT 1 FROM cricket_match_results AS r
                        WHERE r.match_id = m.match_id
-                   )
+                   ),
+                   m.score_collection_started, m.team_a, m.team_b, m.fixture, m.event_sequence
             FROM cricket_matches AS m
             WHERE m.match_id=%s
             FOR UPDATE
@@ -268,7 +270,33 @@ def local_match_start(match_id):
         ):
             return jsonify({"success": False, "message": "Completed matches cannot be started for live polling."}), 409
         already_started = bool(saved_match[3])
-        cursor.execute("UPDATE cricket_matches SET score_collection_started=TRUE, started_at=COALESCE(started_at,NOW()), updated_at=NOW() WHERE match_id=%s", (str(match_id),))
+        if not already_started:
+            if _webhook_sender_configured():
+                fixture_data = saved_match[6] or {}
+                if isinstance(fixture_data, str):
+                    try:
+                        fixture_data = json.loads(fixture_data)
+                    except (TypeError, ValueError):
+                        fixture_data = {}
+                teams = fixture_data.get("teams") or []
+                team_a = saved_match[4] or (teams[0] if len(teams) > 0 else None)
+                team_b = saved_match[5] or (teams[1] if len(teams) > 1 else None)
+                event_sequence = int(saved_match[7] or 0) + 1
+                event_id = str(postgres_store.uuid.uuid4())
+                start_payload = {"match_id": str(match_id), "event_type": "match_started",
+                                 "event_id": event_id, "sequence": event_sequence,
+                                 "team_a": team_a, "team_b": team_b}
+                encoded = base64.b64encode(json.dumps(start_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).decode("ascii")
+                envelope = json.dumps({"payload": encoded}, separators=(",", ":"))
+                digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()
+                cursor.execute("""
+                    INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,envelope)
+                    VALUES(%s,%s,%s,'match_started',%s,%s)
+                """, (event_id, str(match_id), event_sequence, digest, envelope))
+                cursor.execute("UPDATE cricket_matches SET event_sequence=%s WHERE match_id=%s",
+                               (event_sequence, str(match_id)))
+            cursor.execute("UPDATE cricket_matches SET score_collection_started=TRUE, started_at=COALESCE(started_at,NOW()), updated_at=NOW() WHERE match_id=%s",
+                           (str(match_id),))
         connection.commit()
     finally:
         connection.close()
@@ -580,55 +608,45 @@ def _has_live_score_evidence(score):
     return isinstance(innings, list) and any(has_pair(item) for item in innings)
 
 
-def _live_score_digest(match_id, score):
-    """Fingerprint only score-bearing fields, not recovery/scorecard metadata."""
-    fields = (
-        "status", "runs", "total_runs", "wickets", "total_wickets", "overs",
-        "overs_completed", "legal_balls", "run_rate", "target", "current_innings",
-        "batting_team", "bowling_team", "score_text",
-    )
-    state = {field: score.get(field) for field in fields if score.get(field) is not None}
+def _score_metrics_payload(match_id, score):
+    """Build the only live-score fields sent to BigDaddy."""
     current = score.get("current_score")
     if isinstance(current, dict):
-        state["current_score"] = {
-            field: current.get(field) for field in ("runs", "wickets", "overs", "score", "text")
-            if current.get(field) is not None
-        }
-    elif isinstance(current, str):
-        state["current_score"] = current
-    innings = score.get("innings_scores") or score.get("innings") or []
-    if isinstance(innings, list) and innings:
-        last = innings[-1]
-        if isinstance(last, dict):
-            state["current_innings_score"] = {
-                field: last.get(field) for field in ("innings_number", "runs", "wickets", "overs", "batting_team")
-                if last.get(field) is not None
-            }
-    return hashlib.sha256(json.dumps(
-        {"match_id": str(match_id), "score": state}, sort_keys=True,
-        separators=(",", ":"), ensure_ascii=False,
-    ).encode("utf-8")).hexdigest()
+        score_text = current.get("text") or current.get("score")
+    else:
+        score_text = current
+    score_text = score_text or score.get("score_text")
+    if not score_text and score.get("runs") is not None:
+        wickets = score.get("wickets", score.get("total_wickets"))
+        overs = score.get("overs_completed", score.get("overs"))
+        score_text = str(score.get("runs")) + "/" + str(wickets if wickets is not None else "-")
+        if overs not in (None, ""):
+            score_text += " (" + str(overs) + " ov)"
+    return {
+        "match_id": str(match_id), "event_type": "live_score", "score": score_text,
+        "run_rate": score.get("run_rate", score.get("current_run_rate", score.get("rr"))),
+        "wicket_rate": score.get("wicket_rate", score.get("wickets_per_over")),
+        "strike_rate": score.get("strike_rate", score.get("current_strike_rate")),
+        "win_probability": score.get("win_probability", score.get("winProbability", score.get("team_win_probability"))),
+    }
+
+def _live_score_digest(match_id, score):
+    """Fingerprint only published metrics, so unchanged updates send nothing."""
+    payload = _score_metrics_payload(match_id, score)
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def _webhook_envelope(match_id, fixture, score, webhook_secret, event_type="live_score"):
-    payload = {"match_id": str(match_id), "event_type": event_type, "fixture": fixture, "score": score}
+    payload = _score_metrics_payload(match_id, score)
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     encoded_payload = base64.b64encode(body).decode("ascii")
     envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
-    if event_type == "scorecard":
-        fields = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details", "scorecard_available", "scorecard_status")
-        digest_source = json.dumps({field: score.get(field) for field in fields}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-        digest = hashlib.sha256(digest_source).hexdigest()
-    else:
-        digest = _live_score_digest(match_id, score)
+    digest = _live_score_digest(match_id, score)
     timestamp = str(int(time.time()))
     signed = (timestamp + "." + encoded_payload).encode("ascii")
     signature = hmac.new(webhook_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
-    headers = {
-        "Content-Type": "application/json",
-        "X-Cricket-Timestamp": timestamp,
-        "X-Cricket-Signature": "sha256=" + signature,
-    }
+    headers = {"Content-Type": "application/json", "Content-Encoding": "gzip",
+               "X-Cricket-Timestamp": timestamp, "X-Cricket-Signature": "sha256=" + signature}
     return body, envelope, headers, digest
 
 
@@ -680,7 +698,7 @@ def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now
     try:
         response = requests.post(
             webhook_url,
-            data=snapshot["envelope"].encode("utf-8"),
+            data=gzip.compress(snapshot["envelope"].encode("utf-8")),
             headers=snapshot["headers"],
             timeout=2.5,
         )
@@ -729,8 +747,8 @@ def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
                 signed = (timestamp + "." + encoded).encode("ascii")
                 signature = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
                 response = requests.post(
-                    webhook_url, data=envelope.encode("utf-8"),
-                    headers={"Content-Type":"application/json",
+                    webhook_url, data=gzip.compress(envelope.encode("utf-8")),
+                    headers={"Content-Type":"application/json", "Content-Encoding":"gzip",
                              "X-Cricket-Timestamp":timestamp,
                              "X-Cricket-Signature":"sha256="+signature,
                              "X-Request-ID":str(event["event_id"]),
@@ -822,90 +840,39 @@ def _webhook_delivery_loop():
 
 
 def _queue_live_score_payload(match_id, score):
-    """Queue compact live score first, then the lower-priority detailed scorecard."""
-    if not isinstance(score, dict):
+    """Persist full local score, but push only changed compact metrics."""
+    if not isinstance(score, dict) or not _has_live_score_evidence(score):
         return False
-    if not _has_live_score_evidence(score):
-        logger.info("Skipping score webhook without innings score match_id=%s", match_id)
-        return False
-    fixture = _latest_fixtures.get(str(match_id)) or {
-        "id": str(match_id), "title": score.get("title"), "teams": score.get("teams") or [],
-        "status": score.get("status"), "match_format": score.get("match_format"),
-        "start_time": score.get("start_time"),
-    }
+    fixture = _latest_fixtures.get(str(match_id)) or {"id": str(match_id), "title": score.get("title"), "teams": score.get("teams") or [], "status": score.get("status"), "match_format": score.get("match_format"), "start_time": score.get("start_time")}
     terminal_status = str(score.get("status") or "").strip().casefold()
-    terminal_text = " ".join((terminal_status, str(score.get("result") or ""),
-                              str(score.get("match_result") or ""))).casefold()
+    terminal_text = " ".join((terminal_status, str(score.get("result") or ""), str(score.get("match_result") or ""))).casefold()
     is_final = bool(re.search(r"\b(won|drawn|abandoned|no\s+result|match\s+over|completed|result)\b", terminal_text))
     if is_final and terminal_status not in ("completed", "finished", "result", "abandoned", "cancelled", "no_result"):
         score = dict(score)
         score["status"] = "COMPLETED"
     if not is_confirmed_live_match(score, fixture) and not is_final:
         return False
-    webhook_configured = bool(
-        _webhook_delivery_enabled()
-        and os.environ.get("BIGDADDY_WEBHOOK_URL", "").strip()
-        and os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    )
+    webhook_configured = _webhook_sender_configured()
     if postgres_store.database_configured():
         live_digest = _live_score_digest(match_id, score)
-        scorecard_fields = ("batting", "bowling", "innings", "innings_scores", "extras",
-                            "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details")
-        has_card = any(score.get(field) not in (None, "", [], {}) for field in scorecard_fields)
-        card_source = {field: score.get(field) for field in scorecard_fields}
-        card_digest = hashlib.sha256(json.dumps(
-            card_source, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-        ).encode("utf-8")).hexdigest() if has_card else None
-        result = postgres_store.persist_score_and_enqueue(
-            match_id, fixture, score, live_digest,
-            scorecard_digest=card_digest,
-            enqueue_webhook=webhook_configured,
-        )
-        logger.info("PostgreSQL score transition match_id=%s persisted=%s queued=%s sequence=%s",
-                    match_id, result["persisted"], result["queued"], result["sequence"])
-        if not webhook_configured and result["persisted"]:
-            logger.info(
-                "Score persisted locally; webhook delivery is disabled match_id=%s",
-                match_id,
-            )
+        metrics = _score_metrics_payload(match_id, score)
+        encoded = base64.b64encode(json.dumps(metrics, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).decode("ascii")
+        live_envelope = json.dumps({"payload": encoded}, separators=(",", ":"))
+        result = postgres_store.persist_score_and_enqueue(match_id, fixture, score, live_digest,
+            live_envelope=live_envelope, webhook_digest=live_digest, enqueue_webhook=webhook_configured)
+        logger.info("PostgreSQL score transition match_id=%s persisted=%s queued=%s sequence=%s", match_id, result["persisted"], result["queued"], result["sequence"])
         return bool(result["persisted"] or result["queued"])
     if not webhook_configured:
         return False
     secret = os.environ.get("BIGDADDY_WEBHOOK_SECRET", "").strip()
-    compact = dict(score)
-    details = ("batting", "bowling", "innings", "innings_scores", "extras", "extras_detail",
-               "fall_of_wickets", "scorecard", "scorecard_details")
-    for field in details:
-        compact.pop(field, None)
-    _, live_body, live_headers, live_digest = _webhook_envelope(
-        match_id, fixture, compact, secret, event_type="live_score")
+    _, live_body, live_headers, live_digest = _webhook_envelope(match_id, fixture, score, secret)
     live_key = str(match_id) + ":live_score"
     with _webhook_queue_lock:
         live_pending = _pending_webhooks.get(live_key)
         live_done = _last_pushed_hashes.get(live_key) == live_digest
     if not live_done and not (live_pending and live_pending.get("digest") == live_digest):
-        if not _enqueue_webhook(match_id, live_body, live_headers, live_digest, event_type="live_score"):
-            return False
-    scorecard_fields = ("batting", "bowling", "innings", "innings_scores", "extras",
-                        "extras_detail", "fall_of_wickets", "scorecard", "scorecard_details")
-    if any(score.get(field) not in (None, "", [], {}) for field in scorecard_fields):
-        _, card_body, card_headers, card_digest = _webhook_envelope(
-            match_id, fixture, score, secret, event_type="scorecard")
-        card_key = str(match_id) + ":scorecard"
-        with _webhook_queue_lock:
-            card_pending = _pending_webhooks.get(card_key)
-            card_done = _last_pushed_hashes.get(card_key) == card_digest
-        if not card_done and card_pending and card_pending.get("digest") == card_digest:
-            # The card may be unchanged while the live score advances. Rebind
-            # its gate to the newest live snapshot so it cannot remain stuck.
-            with _webhook_queue_lock:
-                current_card = _pending_webhooks.get(card_key)
-                if current_card and current_card.get("digest") == card_digest:
-                    current_card["requires_live_digest"] = live_digest
-        elif not card_done:
-            _enqueue_webhook(match_id, card_body, card_headers, card_digest,
-                             event_type="scorecard", requires_live_digest=live_digest)
-    return True
+        return _enqueue_webhook(match_id, live_body, live_headers, live_digest, event_type="live_score")
+    return False
 
 def _push_score_when_changed(match_id, *args, **kwargs):
     # Publish the first usable scorecard JSON immediately, before the separate

@@ -129,6 +129,9 @@ def initialize_database():
           delivered_at TIMESTAMPTZ,
           UNIQUE(match_id, event_type, sequence)
         );
+        ALTER TABLE cricket_webhook_outbox DROP CONSTRAINT IF EXISTS cricket_webhook_outbox_event_type_check;
+        ALTER TABLE cricket_webhook_outbox ADD CONSTRAINT cricket_webhook_outbox_event_type_check
+          CHECK (event_type IN ('fixture','live_score','scorecard','match_result','match_started'));
         CREATE INDEX IF NOT EXISTS cricket_outbox_due_idx
           ON cricket_webhook_outbox(status, next_attempt_at, lease_until);
         CREATE TABLE IF NOT EXISTS cricket_webhook_attempts (
@@ -265,8 +268,7 @@ def _fixture_event_digest(fixture, match_id, tournament, match_date, match_forma
 
 def save_fixtures(fixtures, enqueue_webhook=False):
     """Upsert fixtures locally; webhook enqueue is opt-in and disabled in local-only mode."""
-    local_only = os.environ.get("CRICKET_LOCAL_ONLY", "0").strip().lower() in ("1", "true", "yes", "on")
-    enqueue_webhook = bool(enqueue_webhook and not local_only)
+    enqueue_webhook = bool(enqueue_webhook)
     if not database_configured():
         return 0
     rows = [row for row in (fixtures or []) if isinstance(row, dict)]
@@ -373,10 +375,11 @@ def save_fixtures(fixtures, enqueue_webhook=False):
         connection.close()
 
 def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_digest=None,
-                              live_envelope=None, scorecard_envelope=None, enqueue_webhook=False):
-    """Persist score history locally; webhook enqueue is opt-in and disabled in local-only mode."""
-    local_only = os.environ.get("CRICKET_LOCAL_ONLY", "0").strip().lower() in ("1", "true", "yes", "on")
-    enqueue_webhook = bool(enqueue_webhook and not local_only)
+                              live_envelope=None, scorecard_envelope=None, enqueue_webhook=False,
+                              webhook_digest=None):
+    """Persist full score locally and enqueue explicitly enabled compact metrics."""
+    enqueue_webhook = bool(enqueue_webhook)
+    webhook_digest = webhook_digest or live_digest
     if not database_configured():
         return {"persisted": False, "sequence": 0, "queued": 0}
     match_id = str(match_id)
@@ -424,19 +427,19 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
                      "sequence":sequence,"fixture":fixture or {},"score":score}
             encoded=base64.b64encode(_json(payload).encode("utf-8")).decode("ascii")
             return _json({"payload":encoded})
-        queue_live = bool(enqueue_webhook and previous_webhook_hash != live_digest)
+        queue_live = bool(enqueue_webhook and previous_webhook_hash != webhook_digest)
         if queue_live:
             event_sequence+=1
             event_id=str(uuid.uuid4())
             cursor.execute("""
               INSERT INTO cricket_webhook_outbox(event_id,match_id,sequence,event_type,digest,envelope)
               VALUES(%s,%s,%s,'live_score',%s,%s)
-            """,(event_id,match_id,event_sequence,live_digest,live_envelope or make_envelope("live_score",event_id,event_sequence)))
+            """,(event_id,match_id,event_sequence,webhook_digest,live_envelope or make_envelope("live_score",event_id,event_sequence)))
             queued+=1
-            cursor.execute("UPDATE cricket_matches SET last_webhook_score_hash=%s WHERE match_id=%s",(live_digest,match_id))
+            cursor.execute("UPDATE cricket_matches SET last_webhook_score_hash=%s WHERE match_id=%s",(webhook_digest,match_id))
         card_fields=("batting","bowling","innings","innings_scores","extras","extras_detail","fall_of_wickets","scorecard","scorecard_details")
         has_card=any(score.get(field) not in (None,"",[],{}) for field in card_fields)
-        card_changed=bool(enqueue_webhook and has_card and scorecard_digest and previous_webhook_card_hash!=scorecard_digest)
+        card_changed=False  # Scorecards remain local; BigDaddy receives metrics only.
         if has_card and not enqueue_webhook and scorecard_digest and previous_card_hash!=scorecard_digest:
             cursor.execute("UPDATE cricket_matches SET last_scorecard_hash=%s WHERE match_id=%s",
                            (scorecard_digest,match_id))
