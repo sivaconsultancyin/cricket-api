@@ -110,7 +110,7 @@ class LiveScorePriorityTests(unittest.TestCase):
         self.assertEqual(pending["digest"], wsgi._webhook_envelope(
             123, wsgi._latest_fixtures["123"], compact_full, "test-secret", event_type="live_score"
         )[3])
-        self.assertIn("123:scorecard", wsgi._pending_webhooks)
+        self.assertNotIn("123:scorecard", wsgi._pending_webhooks)
 
     def test_full_queue_does_not_evict_existing_live_match_updates(self):
         with wsgi._webhook_queue_lock:

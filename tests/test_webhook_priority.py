@@ -1,4 +1,5 @@
 import base64
+import gzip
 import json
 import os
 import unittest
@@ -46,7 +47,7 @@ class WebhookPriorityTests(unittest.TestCase):
 
     @staticmethod
     def _event_from_call(call):
-        envelope = json.loads(call.kwargs["data"].decode("utf-8"))
+        envelope = json.loads(gzip.decompress(call.kwargs["data"]).decode("utf-8"))
         payload = json.loads(base64.b64decode(envelope["payload"]))
         return payload["event_type"]
 
@@ -104,7 +105,7 @@ class WebhookPriorityTests(unittest.TestCase):
 
     @patch.object(wsgi.postgres_store, "database_configured", return_value=False)
     @patch.object(wsgi.requests, "post", return_value=_Response())
-    def test_live_score_is_delivered_before_scorecard(self, post, _database_configured):
+    def test_only_compact_live_score_metrics_are_delivered(self, post, _database_configured):
         score = {
             "status": "Live", "runs": 101, "wickets": 2, "overs": "12.3",
             "batting": [{"name": "Batter", "runs": 40}],
@@ -112,9 +113,10 @@ class WebhookPriorityTests(unittest.TestCase):
         }
         self.assertTrue(wsgi._queue_live_score_payload("match-1", score))
         self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
+        self.assertEqual(post.call_count, 1)
         self.assertEqual(self._event_from_call(post.call_args_list[0]), "live_score")
-        self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 1)
-        self.assertEqual(self._event_from_call(post.call_args_list[1]), "scorecard")
+        payload = json.loads(base64.b64decode(json.loads(gzip.decompress(post.call_args_list[0].kwargs["data"]))["payload"]))
+        self.assertEqual(set(payload), {"match_id", "event_type", "score", "run_rate", "wicket_rate", "strike_rate", "win_probability"})
 
     @patch.object(wsgi.requests, "post", return_value=_Response())
     def test_scorecard_metadata_changes_do_not_duplicate_same_live_score(self, post):
@@ -125,7 +127,7 @@ class WebhookPriorityTests(unittest.TestCase):
 
         enriched = dict(score, scorecard_available=True, scorecard_status="available",
                         updated_at="2026-12-25T19:24:20Z")
-        self.assertTrue(wsgi._queue_live_score_payload("stable-match", enriched))
+        self.assertFalse(wsgi._queue_live_score_payload("stable-match", enriched))
         self.assertEqual(wsgi._last_pushed_hashes["stable-match:live_score"], first_digest)
         self.assertNotIn("stable-match:live_score", wsgi._pending_webhooks)
         self.assertEqual(wsgi._deliver_due_webhooks_once("https://example.test/webhook"), 0)
@@ -136,25 +138,22 @@ class WebhookPriorityTests(unittest.TestCase):
         score = {"status": "Live", "runs": 7, "wickets": 0, "overs": "1.2",
                  "extras": {"wides": 2, "no_balls": 1}}
         self.assertTrue(wsgi._queue_live_score_payload("match-2", score))
-        self.assertIn("match-2:scorecard", wsgi._pending_webhooks)
+        self.assertIn("match-2:live_score", wsgi._pending_webhooks)
+        self.assertNotIn("match-2:scorecard", wsgi._pending_webhooks)
 
     @patch.object(wsgi.requests, "post", return_value=_Response())
-    def test_unchanged_scorecard_rebinds_to_new_live_snapshot(self, post):
+    def test_changed_score_metrics_queue_one_live_update_without_scorecard(self, post):
         score = {"status": "Live", "runs": 10, "wickets": 0, "overs": "2.0",
-                 "batting": [{"name": "Batter", "runs": 5}]}
-        wsgi._queue_live_score_payload("match-3", score)
-        wsgi._deliver_due_webhooks_once("https://example.test/webhook")
-        card = wsgi._pending_webhooks["match-3:scorecard"]
-        old_live_digest = card["requires_live_digest"]
-        wsgi._queue_live_score_payload("match-3", dict(score, runs=11, overs="2.1"))
-        self.assertNotEqual(
-            wsgi._pending_webhooks["match-3:scorecard"]["requires_live_digest"],
-            old_live_digest,
-        )
-        wsgi._deliver_due_webhooks_once("https://example.test/webhook")
-        self.assertEqual(self._event_from_call(post.call_args_list[-1]), "live_score")
-        wsgi._deliver_due_webhooks_once("https://example.test/webhook")
-        self.assertEqual(self._event_from_call(post.call_args_list[-1]), "scorecard")
+                 "run_rate": 5.0, "wicket_rate": 0.0, "strike_rate": 120.0,
+                 "win_probability": 55.0}
+        self.assertTrue(wsgi._queue_live_score_payload("match-3", score))
+        self.assertIn("match-3:live_score", wsgi._pending_webhooks)
+        self.assertNotIn("match-3:scorecard", wsgi._pending_webhooks)
+        changed = dict(score, runs=11, overs="2.1", run_rate=5.23)
+        self.assertTrue(wsgi._queue_live_score_payload("match-3", changed))
+        self.assertIn("match-3:live_score", wsgi._pending_webhooks)
+        self.assertNotIn("match-3:scorecard", wsgi._pending_webhooks)
+
 
 
 if __name__ == "__main__":

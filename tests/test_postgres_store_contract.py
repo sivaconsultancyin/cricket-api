@@ -87,7 +87,7 @@ class PostgresStoreContractTests(unittest.TestCase):
             )
 
 
-    def test_enabling_webhook_queues_unchanged_latest_score_and_scorecard(self):
+    def test_enabling_webhook_queues_only_compact_live_score(self):
         class FakeCursor:
             def __init__(self):
                 self.statements = []
@@ -132,10 +132,10 @@ class PostgresStoreContractTests(unittest.TestCase):
 
         statements = [sql for sql, _ in connection.cursor_instance.statements]
         outbox_inserts = [sql for sql in statements if "INSERT INTO cricket_webhook_outbox" in sql]
-        self.assertEqual(len(outbox_inserts), 2)
-        self.assertEqual(result["queued"], 2)
+        self.assertEqual(len(outbox_inserts), 1)
+        self.assertEqual(result["queued"], 1)
         self.assertTrue(any("last_webhook_score_hash" in sql for sql in statements))
-        self.assertTrue(any("last_webhook_scorecard_hash" in sql for sql in statements))
+        self.assertFalse(any("last_webhook_scorecard_hash" in sql for sql in statements))
         self.assertTrue(connection.committed)
 
     def test_score_history_persists_when_webhook_delivery_is_disabled(self):
