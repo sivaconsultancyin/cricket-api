@@ -39,6 +39,10 @@ def _local_matches_payload(status):
                 SELECT 1 FROM cricket_score_history AS sh
                 WHERE sh.match_id = m.match_id
             )
+            OR COALESCE(
+                m.match_date,
+                NULLIF(m.fixture->>'match_date', '')::date
+            ) = (NOW() AT TIME ZONE 'Asia/Kolkata')::date
         )
         AND r.match_id IS NULL
         AND NOT (
@@ -69,6 +73,9 @@ def _local_matches_payload(status):
             + ("ORDER BY COALESCE(m.match_date, NULLIF(m.fixture->>'match_date','')::date) ASC NULLS LAST, "
                "NULLIF(m.fixture->>'start_time','') ASC NULLS LAST, m.team_a ASC, m.team_b ASC LIMIT 200"
                if status == "upcoming" else
+               "ORDER BY CASE WHEN LOWER(COALESCE(m.status, '')) LIKE '%live%' THEN 0 ELSE 1 END, "
+               "NULLIF(m.fixture->>'start_time','') ASC NULLS LAST, m.updated_at DESC LIMIT 200"
+               if status == "live" else
                "ORDER BY COALESCE(r.confirmed_at, m.updated_at) DESC LIMIT 200")
         )
         columns = [item[0] for item in cursor.description]
