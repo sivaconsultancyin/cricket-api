@@ -32,7 +32,7 @@ main{max-width:900px;margin:auto;padding:16px 16px 94px}.bottom-nav{position:fix
 .scorecard-innings{padding:13px 12px;border-bottom:1px solid #26364d}.scorecard-innings-head{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:850;margin-bottom:9px}.scorecard-innings-head .innings-total{font-family:ui-monospace,monospace;white-space:nowrap}
 .scorecard-table-wrap{overflow-x:auto}.scorecard-table{width:100%;min-width:350px;border-collapse:collapse;font-size:11px;white-space:nowrap}.scorecard-table th{color:#9aabc1;font-size:10px;font-weight:600}.scorecard-table td,.scorecard-table th{padding:9px 6px;border-bottom:1px solid #1d2a3b;text-align:center}.scorecard-table td:first-child,.scorecard-table th:first-child{text-align:left;white-space:normal;min-width:110px}.scorecard-player{font-weight:750;color:#36d399}.scorecard-dismissal{display:block;color:#9aabc1;font-size:9px;font-weight:400;margin-top:2px;white-space:normal}
 .scorecard-extras,.scorecard-fow{font-size:11px;color:#dce6f4;padding:9px 6px 2px}.scorecard-fow-row{display:flex;justify-content:space-between;gap:8px;padding:5px 0;color:#dce6f4}.scorecard-empty{padding:17px 13px;color:#9aabc1;text-align:center;font-size:11px}
-.scorecard-page{display:none}.scorecard-page.active{display:block}
+.scorecard-page{display:none}.scorecard-page.active{display:block}.match-card{cursor:pointer;transition:border-color .15s,transform .15s}.match-card:focus-visible{outline:2px solid var(--gold);outline-offset:3px}.match-card:active{transform:scale(.99)}.open-hint{display:inline-flex;align-items:center;margin-top:10px;color:var(--gold);font-size:12px;font-weight:800}
 </style></head>
 <body>
 <header><div class="top"><div class="brand">CRICKET <span>LIVE</span></div><div class="health"><i class="dot" id="healthDot"></i><span id="healthText">Connecting…</span></div></div></header>
@@ -82,10 +82,10 @@ rows.forEach(function(m){
 var date=dateKey(m);
 if(activeTab==='upcoming'&&date!==lastDate){html+='<div class="admin-series">'+esc(date==='Date not available'?date:new Date(date+'T00:00:00').toLocaleDateString(undefined,{weekday:'long',year:'numeric',month:'long',day:'numeric'}))+'</div>';lastDate=date}
 var teams=teamsOf(m),score=scoreText(m),status=m.status||activeTab;
-html+='<article class="card"><div class="cardhead"><span class="tag">'+esc(m.format||((m.fixture||{}).match_format)||'Cricket')+'</span><span class="tag '+(activeTab==='live'?'live':'')+'">'+esc(status)+'</span></div><div class="teams">'+esc(teams[0])+' <span style="color:#8295ad">vs</span> '+esc(teams[1])+'</div><div class="score">'+(score?esc(score):esc(titleOf(m)))+'</div><div class="sub">'+esc(m.tournament||'')+(dateText(m)?' · '+esc(dateText(m)):'')+'</div><button class="open" data-id="'+esc(m.match_id)+'">View scorecard →</button></article>';
+html+='<article class="card match-card" data-id="'+esc(m.match_id)+'" role="button" tabindex="0" aria-label="Open match information: '+esc(titleOf(m))+'"><div class="cardhead"><span class="tag">'+esc(m.format||((m.fixture||{}).match_format)||'Cricket')+'</span><span class="tag '+(activeTab==='live'?'live':'')+'">'+esc(status)+'</span></div><div class="teams">'+esc(teams[0])+' <span style="color:#8295ad">vs</span> '+esc(teams[1])+'</div><div class="score">'+(score?esc(score):esc(titleOf(m)))+'</div><div class="sub">'+esc(m.tournament||'')+(dateText(m)?' · '+esc(dateText(m)):'')+'</div><div class="open-hint">Match Info →</div></article>';
 });
 $('matches').innerHTML=html;
-Array.prototype.forEach.call(document.querySelectorAll('.open'),function(b){b.addEventListener('click',function(){openMatch(b.getAttribute('data-id'))})});
+Array.prototype.forEach.call(document.querySelectorAll('.match-card'),function(card){function openCard(){openMatch(card.getAttribute('data-id'))}card.addEventListener('click',openCard);card.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();openCard()}})});
 }
 function stopListEvents(){if(listEvents){listEvents.close();listEvents=null}}
 function stopDetailEvents(){if(detailEvents){detailEvents.close();detailEvents=null}}
