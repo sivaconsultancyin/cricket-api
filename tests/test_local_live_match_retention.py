@@ -57,7 +57,7 @@ class LocalLiveMatchRetentionTests(unittest.TestCase):
             )
             try:
                 chunks = iter(response.response)
-                self.assertIn(b"retry: 3000", next(chunks))
+                self.assertIn(b"retry: 10000", next(chunks))
                 snapshot_event = next(chunks)
             finally:
                 response.close()
