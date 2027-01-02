@@ -6,6 +6,13 @@ if [ -f "$HOME/.config/cricket-api/.env" ]; then
   . "$HOME/.config/cricket-api/.env"
   set +a
 fi
+# Also support a project-local .env for existing Termux setups.
+# Load it second so its explicit values override older config-file values.
+if [ -f "$HOME/cricket-api/.env" ]; then
+  set -a
+  . "$HOME/cricket-api/.env"
+  set +a
+fi
 mkdir -p "$PREFIX/var/log"
 if ! pg_ctl -D "$PREFIX/var/lib/postgresql" status >/dev/null 2>&1; then
   pg_ctl -D "$PREFIX/var/lib/postgresql" -l "$PREFIX/var/log/cricket-postgres.log" start
