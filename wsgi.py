@@ -338,21 +338,6 @@ def _start_manual_scorecard_poller(match_id):
     ).start()
 
 
-# Restore explicit Start selections from PostgreSQL after every API restart.
-try:
-    _restored_started_match_ids = postgres_store.get_started_match_ids()
-    with _discovery_ids_lock:
-        _manual_started_match_ids.update(_restored_started_match_ids)
-    if _restored_started_match_ids:
-        _refresh_selected_live_ids()
-        cricket_main.start_live_score_poller()
-        for _restored_match_id in _restored_started_match_ids:
-            _start_manual_scorecard_poller(_restored_match_id)
-        logger.info("Restored persistent Start state for %s unfinished matches", len(_restored_started_match_ids))
-except Exception:
-    logger.exception("Could not restore persistent Start selections")
-
-
 @app.route("/api/admin/website-link", methods=["GET"])
 def admin_get_website_link():
     if not postgres_store.database_configured():
@@ -450,6 +435,25 @@ def _refresh_selected_live_ids():
     except Exception:
         logger.exception("Could not apply manual Start gate")
         _original_set_live_match_ids([])
+
+
+# Restore only after the lock, selection set, and refresh helper exist.
+# This runs during import, before Gunicorn begins serving requests.
+try:
+    _restored_started_match_ids = postgres_store.get_started_match_ids()
+    with _discovery_ids_lock:
+        _manual_started_match_ids.update(_restored_started_match_ids)
+    if _restored_started_match_ids:
+        _refresh_selected_live_ids()
+        cricket_main.start_live_score_poller()
+        for _restored_match_id in _restored_started_match_ids:
+            _start_manual_scorecard_poller(_restored_match_id)
+        logger.info(
+            "Restored persistent Start state for %s unfinished matches",
+            len(_restored_started_match_ids),
+        )
+except Exception:
+    logger.exception("Could not restore persistent Start selections")
 
 
 def _set_live_match_ids_with_schedule(match_ids):
