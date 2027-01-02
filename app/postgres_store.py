@@ -423,9 +423,9 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
                 """,(match_id,score.get("result") or score.get("status"),_json(score)))
         else:
             cursor.execute("UPDATE cricket_matches SET current_score=%s::jsonb,updated_at=NOW() WHERE match_id=%s",(_json(score),match_id))
+        # Do not mark a direct push as delivered until the HTTPS POST succeeds.
+        # A failed request must remain eligible for retry on the next score poll.
         push_changed = previous_direct_hash != webhook_digest
-        if push_changed:
-            cursor.execute("UPDATE cricket_matches SET last_direct_score_hash=%s WHERE match_id=%s", (webhook_digest, match_id))
         queued=0
         def make_envelope(event_type,event_id,sequence):
             payload={"match_id":match_id,"event_type":event_type,"event_id":event_id,
@@ -468,6 +468,27 @@ def persist_score_and_enqueue(match_id, fixture, score, live_digest, scorecard_d
         raise
     finally:
         connection.close()
+
+def mark_direct_score_pushed(match_id, digest):
+    """Persist the digest only after BigDaddy accepted the direct HTTPS POST."""
+    if not database_configured():
+        return False
+    connection = _connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "UPDATE cricket_matches SET last_direct_score_hash=%s WHERE match_id=%s",
+            (str(digest), str(match_id)),
+        )
+        updated = cursor.rowcount > 0
+        connection.commit()
+        return updated
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
 
 def claim_due_events(limit=3, now=None):
     if not database_configured():
