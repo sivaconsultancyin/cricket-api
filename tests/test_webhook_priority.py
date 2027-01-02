@@ -62,6 +62,18 @@ class DirectScorePushTests(unittest.TestCase):
         self.assertTrue(wsgi._queue_live_score_payload("stable", changed))
         self.assertEqual(wsgi.requests.post.call_count, 2)
 
+    def test_failed_direct_post_is_retried_on_next_unchanged_score_poll(self):
+        score = {"status": "Live", "runs": 100, "wickets": 2, "overs": "12.3"}
+        with patch.object(
+            wsgi.requests,
+            "post",
+            side_effect=[wsgi.requests.RequestException("temporary network error"), _Response()],
+        ) as post:
+            self.assertFalse(wsgi._queue_live_score_payload("retry", score))
+            # Same metrics must remain eligible until a successful HTTP response.
+            self.assertTrue(wsgi._queue_live_score_payload("retry", score))
+            self.assertEqual(post.call_count, 2)
+
     def test_nested_score_text_is_supported(self):
         score = {"status": "Live", "current_score": {"score": "123/4", "overs": "16.2"}}
         self.assertTrue(wsgi._queue_live_score_payload("nested", score))
