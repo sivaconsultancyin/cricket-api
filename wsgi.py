@@ -318,6 +318,45 @@ def local_match_start(match_id):
         "message": "Score collection is already active." if already_started else "Score collection started and saved locally."}})
 
 
+@app.route("/api/local-matches/<int:match_id>/stop", methods=["POST"])
+def local_match_stop(match_id):
+    """Stop provider polling for a match without deleting its saved score history."""
+    if not postgres_store.database_configured():
+        return jsonify({"success": False, "message": "Local PostgreSQL is not configured"}), 503
+    connection = postgres_store._connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT score_collection_started FROM cricket_matches WHERE match_id=%s FOR UPDATE",
+            (str(match_id),),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"success": False, "message": "Match is not saved locally."}), 404
+        cursor.execute(
+            "UPDATE cricket_matches SET score_collection_started=FALSE, updated_at=NOW() WHERE match_id=%s",
+            (str(match_id),),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        logger.exception("Could not stop local score collection match_id=%s", match_id)
+        return jsonify({"success": False, "message": "Could not stop score collection"}), 500
+    finally:
+        connection.close()
+
+    with _discovery_ids_lock:
+        _manual_started_match_ids.discard(int(match_id))
+    with _manual_scorecard_lock:
+        _manual_scorecard_pollers.discard(int(match_id))
+    _refresh_selected_live_ids()
+    logger.info("Manual score collection stopped match_id=%s", match_id)
+    return jsonify({
+        "success": True,
+        "data": {"match_id": str(match_id), "started": False, "stopped": True},
+    })
+
+
 # Explicit Start also runs a slower, full scorecard refresh alongside the
 # three-second lightweight live-score poller. Each worker is unique per match.
 _manual_scorecard_pollers = set()
