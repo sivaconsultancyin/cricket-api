@@ -9,6 +9,7 @@ from flask_cors import CORS
 from markupsafe import escape
 
 from .config import Config
+from . import postgres_store
 from .utils import setup_logging, success_response, error_response, json_error_response
 from .scraper import (
     fetch_page,
@@ -36,26 +37,57 @@ def _match_has_unresolved_teams(match):
     return len(teams) < 2 or any(_team_name_is_unresolved(team) for team in teams[:2])
 
 def _is_softball_match(match):
-    """Exclude softball fixtures from this cricket-only provider feed."""
+    """Reject softball fixtures even when the provider labels them as cricket."""
     if not isinstance(match, dict):
         return False
     fields = [
-        match.get("title"),
-        match.get("match_format"),
-        match.get("format"),
-        match.get("match_type"),
-        match.get("matchType"),
-        match.get("series"),
-        match.get("series_name"),
-        match.get("seriesName"),
-        match.get("sport"),
-        match.get("sport_name"),
-        *(match.get("teams") or []),
+        match.get("title"), match.get("match_format"), match.get("format"),
+        match.get("match_type"), match.get("matchType"), match.get("series"),
+        match.get("series_name"), match.get("seriesName"), match.get("tournament"),
+        match.get("tournament_name"), match.get("competition"),
+        match.get("competition_name"), match.get("sport"), match.get("sport_name"),
     ]
-    return any(
-        re.search(r"\bsoft\s*ball\b", str(value or ""), re.IGNORECASE)
-        for value in fields
-    )
+    return any(re.search(r"\bsoft\s*ball\b", str(v or ""), re.I) for v in fields)
+
+
+def _is_excluded_domestic_competition(match):
+    """Exclude Indian state-association tournaments, but keep franchise leagues."""
+    if not isinstance(match, dict):
+        return False
+    fields = [
+        match.get("title"), match.get("series"), match.get("series_name"),
+        match.get("seriesName"), match.get("tournament"), match.get("tournament_name"),
+        match.get("competition"), match.get("competition_name"),
+    ]
+    text = " ".join(str(v or "") for v in fields)
+    return bool(re.search(
+        r"\b(?:vijay\s+hazare(?:\s+trophy)?|ranji\s+trophy|"
+        r"syed\s+mushtaq\s+ali(?:\s+trophy)?|duleep\s+trophy|deodhar\s+trophy|"
+        r"irani\s+cup|ck\s+nayudu(?:\s+trophy)?|cooch\s+behar(?:\s+trophy)?|"
+        r"vinoo\s+mankad(?:\s+trophy)?|vijay\s+merchant(?:\s+trophy)?|"
+        r"senior\s+women'?s?\s+(?:one[- ]day|t20)(?:\s+trophy)?|"
+        r"women'?s?\s+(?:u19|under[- ]19)\s+(?:one[- ]day|t20)(?:\s+trophy)?)\b",
+        text, re.I,
+    ))
+
+
+def _is_excluded_fixture(match):
+    """All provider matches are retained; Admin selection gates score polling."""
+    return False
+
+
+def _is_first_class_fixture(match):
+    """Exclude first-class/four-day fixtures while retaining international Tests."""
+    if not isinstance(match, dict):
+        return False
+    match_format = re.sub(
+        r"[^a-z0-9]+", "_",
+        str(match.get("match_format") or match.get("format") or "").strip().casefold(),
+    ).strip("_")
+    if match_format in {"first_class", "four_day", "firstclass", "fourday"}:
+        return True
+    title = " ".join(str(match.get(key) or "") for key in ("title", "series", "series_name", "tournament"))
+    return bool(re.search(r"\b(first[- ]class|four[- ]day)\b", title, re.I))
 
 
 def _is_live_match_status(status):
@@ -224,8 +256,8 @@ def enrich_missing_team_metadata(matches, limit=None, batch_size=20):
     return matches
 
 
-def fetch_match_detail(match_id, include_start_time=False, on_score=None):
-    """Prefer Cricbuzz JSON and enrich missing player rows from match-centre HTML.
+def fetch_match_detail(match_id, include_start_time=False, on_score=None, lightweight=False):
+    """Fetch a compact score snapshot for polling or a fully enriched scorecard on demand.
 
     Cricbuzz's scorecard JSON can contain the innings total while omitting the
     batsmen/bowler tables. Returning that partial response immediately made the
@@ -233,10 +265,17 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
     names and figures even though the HTML scorecard still exposed them.
     """
     if callable(on_score):
-        json_data, json_error = fetch_cricbuzz_match_json(match_id, on_score=on_score)
+        json_data, json_error = fetch_cricbuzz_match_json(
+            match_id, on_score=on_score, include_commentary=not lightweight
+        )
     else:
-        json_data, json_error = fetch_cricbuzz_match_json(match_id)
+        json_data, json_error = fetch_cricbuzz_match_json(
+            match_id, include_commentary=not lightweight
+        )
     if json_data and json_data.get("title"):
+        if lightweight:
+            from bs4 import BeautifulSoup
+            return BeautifulSoup("<html></html>", "lxml"), json_data, None
         needs_player_enrichment = (
             not json_data.get("batting") or not json_data.get("bowling")
         )
@@ -308,6 +347,11 @@ def fetch_match_detail(match_id, include_start_time=False, on_score=None):
         # from JSON plus any missing HTML scorecard fields.
         from bs4 import BeautifulSoup
         return BeautifulSoup("<html></html>", "lxml"), json_data, None
+
+    # Lightweight live polling never falls back to HTML: retain the last good
+    # in-memory score and retry the primary JSON on the next poll instead.
+    if lightweight:
+        return None, None, json_error or "scorecard_unavailable"
 
     # Keep HTML as a last-resort compatibility path, but cap it at two
     # variants. Four sequential page requests can stall a live poll for ~40s.
@@ -409,6 +453,9 @@ logger = logging.getLogger(__name__)
 # alternating the live/score phase. The two public routes share this snapshot.
 _live_match_ids = []
 _live_match_ids_lock = Lock()
+# Completed matches are removed from the active poller and cannot be re-added
+# by a later discovery refresh during this process lifetime.
+_completed_live_match_ids = set()
 # Final-result lookups are separate from the live-only score cache. Keep terminal
 # scorecards briefly so backend retries do not repeatedly scrape Cricbuzz.
 _final_result_snapshots = {}
@@ -431,49 +478,152 @@ def set_live_match_ids(match_ids):
         except (TypeError, ValueError):
             continue
     with _live_match_ids_lock:
-        _live_match_ids[:] = list(dict.fromkeys(normalized))
+        _live_match_ids[:] = [
+            match_id for match_id in dict.fromkeys(normalized)
+            if match_id not in _completed_live_match_ids
+        ]
     if normalized:
         _poller_wakeup.set()
 
 
-def get_polled_match_detail(match_id):
-    """Return one shared score snapshot to every endpoint for a match.
+def is_terminal_match_snapshot(data):
+    """Return true when provider status/result confirms that a match is over."""
+    if not isinstance(data, dict):
+        return False
+    terminal_text = " ".join(
+        str(data.get(key) or "")
+        for key in ("status", "result", "match_result", "state", "match_status")
+    )
+    return bool(re.search(
+        r"\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\s+result|match\s+over)\b",
+        terminal_text,
+        re.IGNORECASE,
+    ))
 
-    Cache the first synchronous fetch as well as background-poller refreshes.
-    This prevents the live, scorecard, and legacy routes from independently
-    scraping Cricbuzz and returning different balls/overs for the same poll.
+
+def mark_live_match_completed(match_id):
+    """Stop future three-second score refreshes for a confirmed completed match."""
+    try:
+        normalized_id = int(match_id)
+    except (TypeError, ValueError):
+        return False
+    with _live_match_ids_lock:
+        _completed_live_match_ids.add(normalized_id)
+        _live_match_ids[:] = [
+            current_id for current_id in _live_match_ids
+            if current_id != normalized_id
+        ]
+    logger.info(
+        "Live-score polling stopped for completed match_id=%s remaining_live_matches=%s",
+        normalized_id,
+        len(_live_match_ids),
+    )
+    return True
+
+
+def get_polled_match_detail(match_id, detailed=False):
+    """Return a shared score snapshot, preferring saved PostgreSQL data for finals.
+
+    Completed matches are never sent to the live scraper. For live matches, a
+    provider failure falls back to the last durable local score snapshot.
     """
     normalized_id = int(match_id)
+    saved = None
+    if postgres_store.database_configured():
+        try:
+            saved = postgres_store.get_match_score(normalized_id)
+        except Exception:
+            logger.exception("Could not read saved PostgreSQL score match_id=%s", normalized_id)
+
+    saved_status = str((saved or {}).get("status") or "").strip()
+    saved_is_final = bool(re.search(
+        r"\b(completed|complete|finished|result|won|drawn|abandoned|cancelled|no\s+result)\b",
+        saved_status,
+        re.IGNORECASE,
+    ))
+
     with _live_match_ids_lock:
         is_live = normalized_id in _live_match_ids
-    if not is_live:
-        return None, None, "match_not_live"
+
+    # Prefer the durable local snapshot, but an exact Match ID must also
+    # resolve when it has not yet appeared in discovery or has left the live feed.
+    if saved_is_final or not is_live:
+        if saved and saved.get("title"):
+            return {}, saved, None
+
+        soup, data, error = fetch_match_detail(
+            normalized_id, lightweight=not detailed
+        )
+        if soup is None or not isinstance(data, dict) or not data.get("title"):
+            metadata_soup, metadata, metadata_error = fetch_match_metadata(normalized_id)
+            if metadata_soup is not None and isinstance(metadata, dict):
+                soup, data, error = metadata_soup, metadata, None
+                data.setdefault("status", "Unknown")
+
+        if soup is not None and isinstance(data, dict) and data.get("title"):
+            fixture = {
+                "id": str(normalized_id),
+                "match_id": str(normalized_id),
+                "title": data.get("title"),
+                "teams": (data.get("teams") or [])[:2],
+                "status": data.get("status") or "Unknown",
+                "match_format": data.get("match_format") or data.get("format"),
+                "start_time": data.get("start_time"),
+                "match_date": _match_date_iso(data.get("start_time")),
+                "tournament": data.get("tournament") or data.get("series"),
+                "venue": data.get("venue"),
+            }
+            try:
+                if postgres_store.database_configured():
+                    postgres_store.save_fixtures([fixture], enqueue_webhook=False)
+            except Exception:
+                logger.exception("Could not persist match metadata match_id=%s", normalized_id)
+            with _live_score_snapshots_lock:
+                _live_score_snapshots[normalized_id] = (
+                    soup, data, error, time.monotonic()
+                )
+            return soup, data, error
+        return None, None, error or "match_not_found"
 
     with _live_score_snapshots_lock:
         snapshot = _live_score_snapshots.get(normalized_id)
         fetch_lock = _live_score_fetch_locks.setdefault(normalized_id, Lock())
-    if snapshot:
+    if snapshot and (not detailed or any(
+        snapshot[1].get(field) for field in ("batting", "bowling", "innings")
+    )):
         return snapshot[0], snapshot[1], snapshot[2]
 
-    # Single-flight the initial cache miss per match. Requests for different    # matches remain independent and the global snapshot lock is never held
-    # while waiting on Cricbuzz.
+    # Single-flight the initial cache miss per match.
     with fetch_lock:
         with _live_score_snapshots_lock:
             snapshot = _live_score_snapshots.get(normalized_id)
-        if snapshot:
+        if snapshot and (not detailed or any(
+            snapshot[1].get(field) for field in ("batting", "bowling", "innings")
+        )):
             return snapshot[0], snapshot[1], snapshot[2]
 
         with _live_match_ids_lock:
             is_live = normalized_id in _live_match_ids
         if not is_live:
+            if saved and saved.get("title"):
+                return {}, saved, None
             return None, None, "match_not_live"
-        result = fetch_match_detail(normalized_id)
+
+        result = fetch_match_detail(normalized_id, lightweight=not detailed)
         soup, data, error = result
         if soup is not None and data:
             with _live_score_snapshots_lock:
                 _live_score_snapshots[normalized_id] = (soup, data, error, time.monotonic())
-        return result
+            return result
 
+        # Keep the last known local score visible during provider outages.
+        if saved and saved.get("title"):
+            logger.warning(
+                "Provider score unavailable; serving saved PostgreSQL score match_id=%s error=%s",
+                normalized_id, error,
+            )
+            return {}, saved, None
+        return result
 
 def _live_score_poll_loop():
     last_heartbeat = 0.0
@@ -497,10 +647,17 @@ def _live_score_poll_loop():
 
         def refresh_match(match_id):
             try:
-                soup, data, error = fetch_match_detail(match_id)
+                soup, data, error = fetch_match_detail(match_id, lightweight=True)
                 if soup is not None and data:
                     with _live_score_snapshots_lock:
                         _live_score_snapshots[match_id] = (soup, data, error, time.monotonic())
+                    if is_terminal_match_snapshot(data):
+                        mark_live_match_completed(match_id)
+                        logger.info(
+                            "Provider confirmed final result; match removed from live polling match_id=%s status=%s",
+                            match_id, data.get("status"),
+                        )
+                        return True
                     logger.info(
                         "Provider score refreshed match_id=%s score=%s",
                         match_id, data.get("current_score")
@@ -705,7 +862,7 @@ def create_app():
         })
 
     @app.route('/live-matches', methods=['GET'])
-    @cache_ttl(10)
+    @cache_ttl(60)
     def live_matches():
         """Return all currently live matches with start times."""
         url = f"{Config.CRICBUZZ_URL}/"
@@ -719,14 +876,12 @@ def create_app():
                 return error_response(500, 'SCRAPER_FAILED', 'Failed to fetch live matches')
         
         matches = extract_live_matches(soup)
-        # Publish every provider-listed cricket format and category, including
-        # Test, first-class, and softball. Do not perform match-facts lookups
-        # during the live-feed request: provider team labels are already supplied,
-        # and enrichment adds latency and another upstream failure point.
+        # Preserve every provider-listed match; score polling is controlled by Admin selection.
+        # Do not perform match-facts lookups during live-feed requests.
         by_id = {}
         for item in matches:
             try:
-                if _is_live_match_status(item.get("status")):
+                if not _is_excluded_fixture(item) and _is_live_match_status(item.get("status")):
                     by_id[int(item["id"])] = item
             except (KeyError, TypeError, ValueError):
                 continue
@@ -806,6 +961,8 @@ def create_app():
         # requests here: incomplete fixtures remain safely excluded rather than
         # blocking the entire feed on slow upstream metadata calls.
         for match in matches:
+            if _is_excluded_fixture(match):
+                continue
             if str(match.get('status', '')).strip().lower() != 'upcoming':
                 rejected["not_upcoming"] += 1
                 continue
@@ -962,7 +1119,7 @@ def create_app():
     @app.route('/matches/<int:match_id>/score', methods=['GET'])
     def match_score(match_id):
         """Return the complete scorecard, including every innings and player row."""
-        soup, data, error = get_polled_match_detail(match_id)
+        soup, data, error = get_polled_match_detail(match_id, detailed=True)
         if soup is None or not data or not data.get('title'):
             if error == "timeout":
                 return error_response(503, 'SERVICE_UNAVAILABLE', 'Cricbuzz is not responding')

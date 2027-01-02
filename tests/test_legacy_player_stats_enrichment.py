@@ -7,6 +7,15 @@ from app import main
 
 
 class LegacyPlayerStatsEnrichmentTests(unittest.TestCase):
+    def setUp(self):
+        # fetch_match_detail is wrapped by wsgi when its worker is imported;
+        # these parser tests must not write into a local PostgreSQL database.
+        self._database_configured_patcher = patch(
+            "wsgi.postgres_store.database_configured", return_value=False
+        )
+        self._database_configured_patcher.start()
+        self.addCleanup(self._database_configured_patcher.stop)
+
     @patch.object(main, "extract_match_data")
     @patch.object(main, "fetch_page")
     @patch.object(main, "fetch_cricbuzz_match_json")
@@ -52,6 +61,30 @@ class LegacyPlayerStatsEnrichmentTests(unittest.TestCase):
         mock_page.assert_called_once_with(
             f"{main.Config.CRICBUZZ_URL}/live-cricket-scorecard/179465"
         )
+
+
+    @patch.object(main, "fetch_page")
+    @patch.object(main, "fetch_cricbuzz_match_json")
+    def test_lightweight_live_poll_skips_commentary_and_html_enrichment(self, mock_json, mock_page):
+        mock_json.return_value = ({
+            "title": "A vs B",
+            "teams": ["A", "B"],
+            "status": "Live",
+            "current_score": {"team": "A", "runs": 25, "wickets": 1, "overs": 3.2},
+            "batting": [],
+            "bowling": [],
+        }, None)
+
+        soup, data, error = main.fetch_match_detail(123, lightweight=True)
+
+        self.assertIsNone(error)
+        self.assertIsNotNone(soup)
+        self.assertEqual(data["current_score"]["runs"], 25)
+        mock_json.assert_called_once()
+        args, kwargs = mock_json.call_args
+        self.assertEqual(args, (123,))
+        self.assertFalse(kwargs["include_commentary"])
+        mock_page.assert_not_called()
 
     @patch.object(main, "fetch_page")
     @patch.object(main, "fetch_cricbuzz_match_json")

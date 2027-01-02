@@ -53,6 +53,18 @@ class UpcomingMatchMetadataTests(unittest.TestCase):
         matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
         self.assertEqual(matches[0]["match_format"], "LIST_A")
 
+    def test_neighbouring_test_card_does_not_override_t20i_format(self):
+        html = (
+            '<div class="match-card"><a href="/live-cricket-scores/12360" '
+            'title="Australia vs New Zealand, 3rd Test">Test</a></div>'
+            '<div class="match-card"><a href="/live-cricket-scores/12361" '
+            'title="Thailand vs Uzbekistan, 3rd T20I">T20I</a></div>'
+        )
+        matches = extract_live_matches(BeautifulSoup(html, "html.parser"))
+        by_id = {item["id"]: item["match_format"] for item in matches}
+        self.assertEqual(by_id[12360], "TEST")
+        self.assertEqual(by_id[12361], "T20I")
+
     def test_schedule_date_heading_accepts_full_weekday_and_month(self):
         html = (
             '<div>Wednesday, December 23, 2026</div>'

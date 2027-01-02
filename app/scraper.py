@@ -527,8 +527,8 @@ def parse_cricbuzz_json(match_id, live_payload, scorecard_payload=None):
     }
 
 
-def fetch_cricbuzz_match_json(match_id, on_score=None):
-    """Fetch Cricbuzz scorecard first, publish its score, then enrich commentary.
+def fetch_cricbuzz_match_json(match_id, on_score=None, include_commentary=True):
+    """Fetch Cricbuzz scorecard first, optionally enrich it with commentary.
 
     The optional callback receives the first usable scorecard snapshot before
     the separate commentary request starts. Callback failures are isolated
@@ -541,6 +541,7 @@ def fetch_cricbuzz_match_json(match_id, on_score=None):
         logger.info("Match %s scorecard JSON unavailable: %s", match_id, error)
         return None, error or "scorecard_unavailable"
 
+    early_data = None
     if callable(on_score):
         early_data = parse_cricbuzz_json(match_id, scorecard, scorecard)
         if early_data and early_data.get("title"):
@@ -549,13 +550,21 @@ def fetch_cricbuzz_match_json(match_id, on_score=None):
             except Exception:
                 logger.exception("Early live-score callback failed match_id=%s", match_id)
 
-    # Commentary enriches the scorecard, but must not delay first score push.
-    commentary, commentary_error = fetch_json(commentary_url)
+    # With commentary disabled, the early parse is already the complete
+    # lightweight snapshot; do not parse the same scorecard a second time.
+    if not include_commentary and early_data and early_data.get("title"):
+        logger.info("Match %s lightweight scorecard JSON parsed", match_id)
+        return early_data, None
+
+    # The 3-second live poll needs only scorecard JSON. Commentary is fetched
+    # on demand with the full scorecard, not on every live-score refresh.
     live_payload = dict(scorecard)
-    if isinstance(commentary, dict):
-        live_payload.update(commentary)
-    elif commentary_error:
-        logger.debug("Match %s commentary feed unavailable: %s", match_id, commentary_error)
+    if include_commentary:
+        commentary, commentary_error = fetch_json(commentary_url)
+        if isinstance(commentary, dict):
+            live_payload.update(commentary)
+        elif commentary_error:
+            logger.debug("Match %s commentary feed unavailable: %s", match_id, commentary_error)
     data = parse_cricbuzz_json(match_id, live_payload, scorecard)
     if data and data.get("title"):
         logger.info("Match %s scorecard JSON parsed", match_id)
@@ -695,7 +704,7 @@ def _card_team_names(card):
 
 
 def is_test_match(title, metadata=None):
-    """Return True for Test/first-class formats that this API must not publish."""
+    """Identify Test labels in provider metadata; Test fixtures remain publishable."""
     parts = [title or ""]
     if isinstance(metadata, dict):
         for key in ("matchFormat", "match_format", "format", "matchType", "match_type", "matchDesc", "match_desc", "seriesName", "series_name", "matchDescription", "match_description"):
@@ -711,28 +720,64 @@ def is_test_match(title, metadata=None):
 
 
 def extract_match_format(title, metadata=None):
-    """Return the source format, including multi-day and limited-overs cricket."""
+    """Classify a fixture from its own title and match-specific metadata.
+
+    Do not classify from broad ancestor/card text: Cricbuzz schedule cards can
+    share containers, so a neighbouring Test badge can otherwise mark a T20I
+    or BBL fixture as TEST.
+    """
+    title_text = str(title or "")
+    if re.search(r"\bsoft\s*ball\b", title_text, re.I):
+        return "SOFTBALL"
     if isinstance(metadata, dict):
-        for key in ("matchFormat", "format", "matchType"):
-            value = metadata.get(key)
-            if isinstance(value, str) and value.strip():
-                normalized = value.strip().upper()
-                if "TEST" in normalized:
-                    return "TEST"
-                if "FIRST" in normalized or "FOUR DAY" in normalized:
-                    return "FIRST_CLASS"
-                return normalized
-    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", title or "", flags=re.I):
-        return "TEST"
-    if re.search(r"\b(first[- ]class|four[- ]day)\b", title or "", flags=re.I):
-        return "FIRST_CLASS"
-    match = re.search(r"\b(T20I|T20|T10|ODI|OD)\b", title or "", flags=re.I)
+        sport = " ".join(str(metadata.get(key) or "") for key in
+                         ("sport", "sportName", "sport_name", "category"))
+        if re.search(r"\bsoft\s*ball\b", sport, re.I):
+            return "SOFTBALL"
+    # The fixture's own title is the strongest evidence. Check limited-overs
+    # tokens before generic competition metadata to avoid cross-card leakage.
+    match = re.search(r"\b(T20I|T20|T10|ODI|OD)\b", title_text, flags=re.I)
     if match:
         value = match.group(1).upper()
         return "ODI" if value == "OD" else value
-    if re.search(r"\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\b", title or "", re.I):
+    if re.search(r"\b(?:only\s+)?(?:unofficial\s+)?test\b", title_text, flags=re.I):
+        return "TEST"
+    if re.search(r"\b(first[- ]class|four[- ]day)\b", title_text, flags=re.I):
+        return "FIRST_CLASS"
+    if re.search(r"\b(one[- ]day|list[- ]a|50[- ]over|fifty[- ]over)\b", title_text, re.I):
         return "LIST_A"
-    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", title or "", re.I):
+
+    if isinstance(metadata, dict):
+        # These are match-specific format fields, unlike ancestor text.
+        for key in ("matchFormat", "match_format", "format", "matchType", "match_type"):
+            value = metadata.get(key)
+            if isinstance(value, str) and value.strip():
+                normalized = re.sub(r"\s+", " ", value.strip().upper())
+                if normalized in ("TEST", "TEST MATCH"):
+                    return "TEST"
+                if "FIRST" in normalized or "FOUR DAY" in normalized:
+                    return "FIRST_CLASS"
+                if normalized in ("OD", "ODI"):
+                    return "ODI"
+                if normalized in ("T20", "T20I", "T10", "LIST_A"):
+                    return normalized
+                if normalized not in ("UNKNOWN", "N/A", "NONE"):
+                    return normalized
+
+        # Series/competition names may identify domestic formats, but must
+        # never be searched for the word "Test" (e.g. a neighbouring card).
+        series = " ".join(str(metadata.get(key) or "") for key in
+                          ("seriesName", "series_name", "tournamentName", "competitionName"))
+        if re.search(
+            r"\b(ranji trophy|duleep trophy|irani cup|county championship|sheffield shield|plunket shield|pura cup|four[- ]day championship)\b",
+            series, re.I,
+        ):
+            return "FIRST_CLASS"
+        if re.search(r"\b(big bash|ipl|premier league|vijay hazare|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|marsh cup|t20 blast|t20 league)\b", series, re.I):
+            return "League/Domestic"
+
+    # A competition name in this fixture's own title is safe fallback evidence.
+    if re.search(r"\b(big bash|ipl|premier league|vijay hazare|ranji|super smash|the hundred|sa20|ilt20|psl|cpl|lpl|bpl|mlc|county championship|sheffield shield|marsh cup|t20 blast|t20 league)\b", title_text, re.I):
         return "League/Domestic"
     return None
 
@@ -772,6 +817,11 @@ def _schedule_dates_by_match_id(soup):
             if match and current_date:
                 dates[int(match.group(1))] = current_date
     return dates
+
+
+def is_excluded_cricket_fixture(title, metadata=None):
+    """No provider fixture is discarded; admin selection controls score polling."""
+    return False
 
 
 def extract_live_matches(soup, schedule_mode=False):
@@ -865,16 +915,21 @@ def extract_live_matches(soup, schedule_mode=False):
             elif re.search(r"\b(won|completed|complete|result|drawn|abandoned|no\s+result|match\s+over)\b", title_status):
                 status = "Completed"
 
-        # Some homepage anchors contain only team names. Inspect nearby card
-        # text as well as structured metadata to identify unofficial Tests.
+        # Use competition context only from the nearest self-contained card.
+        # A shared parent with multiple match links can leak a neighbour's format
+        # (for example, a Test badge being applied to a T20I card).
         format_context = [raw_title, title]
-        format_card = anchor
+        format_card = anchor.parent
         for _ in range(5):
             if format_card is None:
                 break
+            match_links = format_card.find_all(
+                "a", href=re.compile(r"/live-cricket-scores/\d+")
+            )
             context_text = format_card.get_text(" ", strip=True)
-            if context_text and len(context_text) <= 700:
+            if len(match_links) == 1 and context_text and len(context_text) <= 700:
                 format_context.append(context_text)
+                break
             format_card = format_card.parent
         team1 = _metadata_team_name(metadata.get("team1")) if metadata else None
         team2 = _metadata_team_name(metadata.get("team2")) if metadata else None
@@ -1030,16 +1085,18 @@ def extract_live_matches(soup, schedule_mode=False):
             elif provider_future:
                 status = "Upcoming"
 
+        match_format = extract_match_format(" ".join(format_context), metadata)
+        tournament = None
+        if isinstance(metadata, dict):
+            tournament = _first(metadata, "seriesName", "series_name", "tournamentName",
+                                "tournament_name", "competitionName", "competition_name")
         matches.append({
             "id": match_id,
             "teams": [clean_team_name(name) for name in teams[:2]],
             "title": title,
             "status": status,
-            "match_format": (
-                extract_match_format(" ".join(format_context), metadata)
-                or extract_match_format(raw_title, metadata)
-                or extract_match_format(title, metadata)
-            ),
+            "match_format": match_format,
+            "tournament": tournament,
             "start_time": start_time,
             "match_date": match_date
         })

@@ -1,7 +1,9 @@
 from bs4 import BeautifulSoup
 
-from app.scraper import clean_team_name, extract_match_data, extract_match_format, is_test_match
-from app.main import _is_softball_match
+from app.scraper import (
+    clean_team_name, extract_live_matches, extract_match_data,
+    extract_match_format, is_excluded_cricket_fixture, is_test_match,
+)
 
 
 def test_filters_unofficial_test_from_title():
@@ -57,28 +59,59 @@ def test_known_cricbuzz_team_spelling_variants_are_corrected():
 def test_detects_match_formats():
     assert extract_match_format("India vs Sri Lanka, 3rd ODI") == "ODI"
     assert extract_match_format("Stars vs Strikers, Big Bash League") == "League/Domestic"
-    assert extract_match_format("India A vs England A, unofficial Test") is None
+    assert extract_match_format("India A vs England A, unofficial Test") == "TEST"
 
 
 
-def test_excludes_softball_but_keeps_womens_cricket():
-    assert _is_softball_match({
-        "title": "India vs Australia Softball Championship",
-        "teams": ["India", "Australia"],
-        "match_format": "T20",
-    })
-    assert _is_softball_match({
-        "title": "Regional Soft Ball League",
-        "teams": ["Club A", "Club B"],
-        "match_format": "T20",
-    })
-    assert _is_softball_match({
-        "title": "City League",
-        "sport": "Softball",
-        "teams": ["A", "B"],
-    })
-    assert not _is_softball_match({
-        "title": "India Women vs Australia Women, 2nd T20I",
-        "teams": ["India Women", "Australia Women"],
-        "match_format": "T20",
-    })
+def test_format_detection_does_not_leak_neighbouring_test_badges():
+    assert extract_match_format(
+        "Thailand vs Uzbekistan, 3rd T20I",
+        {"matchFormat": "TEST"},
+    ) == "T20I"
+    assert extract_match_format(
+        "BRH vs ADS, 15th Match",
+        {"seriesName": "Big Bash League"},
+    ) == "League/Domestic"
+    assert extract_match_format(
+        "NWEST vs DOL, 28th Match",
+        {"matchFormat": "FIRST_CLASS"},
+    ) == "FIRST_CLASS"
+    assert extract_match_format(
+        "Australia vs New Zealand, 3rd Test",
+    ) == "TEST"
+    assert extract_match_format(
+        "Regional Softball League",
+        {"sport": "Softball"},
+    ) == "SOFTBALL"
+    assert not is_excluded_cricket_fixture("Regional Softball League", {"sport": "Softball"})
+    assert not is_excluded_cricket_fixture("India vs Karnataka, Vijay Hazare Trophy Elite")
+    assert not is_excluded_cricket_fixture("Mumbai vs Tamil Nadu, Vijay Hazare Trophy Plate")
+    assert not is_excluded_cricket_fixture("Karnataka vs Mumbai, Ranji Trophy Elite")
+    assert not is_excluded_cricket_fixture("Mumbai Indians vs Chennai Super Kings, IPL")
+    assert not is_excluded_cricket_fixture("Sydney Sixers vs Perth Scorchers, Big Bash League")
+    assert not is_excluded_cricket_fixture("Lahore Qalandars vs Karachi Kings, PSL")
+    assert not is_excluded_cricket_fixture("Australia vs England, 1st Test")
+    assert extract_match_format(
+        "Team A vs Team B",
+        {"seriesName": "Ranji Trophy"},
+    ) == "FIRST_CLASS"
+
+
+def test_publishes_all_provider_formats_and_tournaments():
+    soup = BeautifulSoup("""
+        <html><body>
+          <a href="/live-cricket-scores/101" title="India vs Australia, 1st Test">India vs Australia, 1st Test</a>
+          <a href="/live-cricket-scores/102" title="Club A vs Club B, Regional Softball League">Club A vs Club B, Regional Softball League</a>
+          <a href="/live-cricket-scores/103" title="County A vs County B, Four-Day First-Class Match">County A vs County B, Four-Day First-Class Match</a>
+          <a href="/live-cricket-scores/104" title="Karnataka vs Mumbai, Vijay Hazare Trophy Elite">Karnataka vs Mumbai, Vijay Hazare Trophy Elite</a>
+          <a href="/live-cricket-scores/105" title="Mumbai Indians vs Chennai Super Kings, IPL">Mumbai Indians vs Chennai Super Kings, IPL</a>
+        </body></html>
+    """, "lxml")
+
+    matches = {item["id"]: item for item in extract_live_matches(soup)}
+
+    assert matches[101]["match_format"] == "TEST"
+    assert 102 in matches
+    assert 103 in matches
+    assert 104 in matches
+    assert 105 in matches

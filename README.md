@@ -19,6 +19,10 @@ Returns clean JSON for live matches, scorecards, and player statistics – compa
 |----------|--------|-------------|
 | `/` | GET | API information and available endpoints. |
 | `/health` | GET | Health check with uptime and version. |
+| `/dashboard` | GET | Mobile-friendly local dashboard with Upcoming, Live, and Complete tabs. |
+| `/api/local-matches?status=live` | GET | Read locally stored matches without extra Cricbuzz requests. `status` supports `upcoming`, `live`, and `complete`. |
+| `/api/admin/catalog` | GET | Return all locally discovered provider fixtures and the saved Admin score-selection rules. |
+| `/api/admin/selection` | POST | Save selected formats, tournaments, and/or exact Match IDs. Only matching live fixtures are score-polled. |
 | `/live-matches` | GET | Returns currently live matches across provider formats. |
 | `/upcoming-matches?page=1&per_page=20` | GET | Paginated upcoming fixtures across provider formats with teams, format, start time, and ISO match date when available. `per_page` is capped at 50. |
 | `/matches/{id}/live` | GET | Compact live summary with current score, run rate, current batter/bowler rows, latest ball commentary, estimated chase probability, and probability graph points where provider ball data is available. |
@@ -125,47 +129,62 @@ statistically calibrated forecast.
 
 This service uses Cricbuzz only; it does not call ESPN or any other cricket provider. When a match response contains null or empty fields, the recovery engine checks Cricbuzz match-commentary JSON and alternate Cricbuzz desktop/mobile scorecard, live-score, and match-facts pages. It merges recovered fields individually, preserves valid primary-source values, rejects pages whose canonical Match ID differs, and reports attempted sources, recovered fields, and unresolved fields in `data_recovery`. It never fabricates values.
 
-## BigDaddy score push (optional)
+## Termux Android + local PostgreSQL + direct BigDaddy HTTPS POST
 
-Set these environment variables on the Cricket API service:
+The supported Termux deployment stores cricket data on the Android phone.
+Cricbuzz is the only provider. BigDaddy never polls this API. When the HTTPS
+sender is explicitly enabled, the first Start action sends match ID and team
+names once. Later pushes happen only when the score metrics change and contain
+only score, run rate, wicket rate, strike rate, and win probability. The JSON body is gzip-compressed and signed with HMAC-SHA256 plus a timestamp.
+There is no webhook delivery loop, webhook outbox enqueue, or retry queue in
+this direct POST flow.
 
-- `BIGDADDY_WEBHOOK_URL=https://<bigdaddy-backend>/api/cricket/providers/blacff07/webhook`
-- `BIGDADDY_WEBHOOK_SECRET=<same-random-secret-configured-on-BigDaddy>`
+### Install on Termux
 
-The provider continues polling Cricbuzz internally. It sends a signed HTTP POST to BigDaddy only when a match's normalized score payload changes. In this mode, the provider discovers the live-match list every 15 seconds and refreshes known live scores on its existing three-second poller; BigDaddy disables its own 3.5-second score GET loop. The request includes `X-Cricket-Timestamp` and `X-Cricket-Signature: sha256=<hex>`. BigDaddy verifies the HMAC-SHA256 signature and timestamp before accepting the event. Failed deliveries are retried on the next score poll. If either variable is absent, webhook delivery is disabled and existing GET endpoints continue to work.
+```bash
+pkg update -y && pkg upgrade -y
+pkg install -y git python postgresql
+git clone https://github.com/sivaconsultancyin/cricket-api.git
+cd cricket-api
+bash .termux/install.sh
+```
 
-Do not commit the webhook secret or paste it into source control.
+Set `DATABASE_URL` in `$HOME/.config/cricket-api/.env` to the local Termux
+PostgreSQL database (the example uses the Termux user role). After the BigDaddy
+receiver is deployed, set `BIGDADDY_WEBHOOK_ENABLED=1`,
+`BIGDADDY_WEBHOOK_URL=https://...`, and the same long random
+`BIGDADDY_WEBHOOK_SECRET` that will be configured on BigDaddy. Keep the flag
+at 0 until that receiver is deployed.
 
-### Dedicated Render live score + scorecard worker
+Start the service:
 
-The API can run its Cricbuzz live-match discovery, score polling, Cricbuzz-only
-field recovery, and signed BigDaddy scorecard webhook delivery in a separate
-Render Background Worker process. This keeps those long-running loops out of
-the Flask/Gunicorn web process.
+```bash
+bash .termux/run.sh
+```
 
-1. Create a Render **Background Worker** from this same repository and branch.
-2. Set its start command to `python worker.py`.
-3. Configure `CRICKET_BACKGROUND_WORKER=1`, `BIGDADDY_WEBHOOK_URL`, and
-   `BIGDADDY_WEBHOOK_SECRET` on the Background Worker. Use the same webhook
-   URL and secret currently configured for the Cricket API.
-4. After the Background Worker is healthy and its logs show live-match
-   discovery and score refreshes, set `CRICKET_BACKGROUND_WORKER=0` on the
-   existing web service. This prevents duplicate Cricbuzz polling and duplicate
-   webhook sends. The web service continues serving API endpoints normally.
+Open `http://127.0.0.1:5000/dashboard` in your Android browser to view the local dashboard. The **Admin** tab lets you select formats, tournaments/series, or individual Match IDs. The provider catalog is retained without global format/tournament exclusions; only selected live matches are sent to the score poller. If nothing is selected, no live match score polling starts. It reads the local PostgreSQL database and does not make browser-side Cricbuzz requests. The run script starts local PostgreSQL and the Flask API/worker. PostgreSQL
+initializes its schema automatically. The service refuses to start in Termux
+mode if `DATABASE_URL` is missing or the database is unavailable. Keep Android
+battery optimization disabled for Termux and use a Termux wakelock while the
+phone is expected to collect live scores. The phone must have internet access;
+when it is offline, provider polling resumes after connectivity returns.
 
-The worker discovers live matches independently every 15 seconds and refreshes
-each discovered match through the existing bounded-concurrency three-second
-poller. Each match publishes two independently deduplicated events: a compact
-`live_score` event first, followed by a detailed `scorecard` event only after
-BigDaddy accepts the matching live-score snapshot. The delivery loop drains
-currently due live-score events before starting scorecards, and scorecard
-retries cannot block live-score polling. Scorecard availability is detected
-from actual detail fields (including extras and fall of wickets), not only a
-boolean availability flag. Missing values remain unknown if Cricbuzz cannot
-verify them. The worker uses Cricbuzz only and does not call ESPN.
+### Local PostgreSQL data model
 
-Do not run more than one Background Worker replica for the same webhook
-configuration; the in-memory deduplication and retry queue are process-local.
+- `cricket_matches`, `cricket_teams`, `cricket_tournaments`, and
+  `cricket_match_squads`: discovered fixture and reference data.
+- `cricket_score_history` and `cricket_match_results`: distinct score
+  transitions and final results.
+- `cricket_sync_checkpoints`: restart/reconciliation checkpoints.
+- Existing legacy webhook tables may remain in older local databases; this
+  direct POST flow does not enqueue or deliver webhook events.
+
+Live score polling runs in the background worker; upcoming fixtures refresh
+hourly; stale/completed matches are not continuously polled. Scorecards are
+stored with the local score snapshots in PostgreSQL. No BigDaddy network
+delivery is part of this local-only setup.
+
+Do not commit database credentials or other secrets to source control.
 
 License
 

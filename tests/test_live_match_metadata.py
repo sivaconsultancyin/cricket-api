@@ -137,7 +137,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
         self.assertEqual(matches[0]["status"], "Live")
         self.assertEqual(matches[0]["match_format"], "TEST")
 
-    def test_first_class_match_is_included_and_format_is_preserved(self):
+    def test_first_class_match_is_retained_for_admin_selection(self):
         payload = {
             "matchInfo": {
                 "matchId": 98766,
@@ -155,6 +155,7 @@ class LiveMatchMetadataTests(unittest.TestCase):
         """
         matches = extract_live_matches(BeautifulSoup(html, "lxml"))
         self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["id"], 98766)
         self.assertEqual(matches[0]["match_format"], "FIRST_CLASS")
 
 

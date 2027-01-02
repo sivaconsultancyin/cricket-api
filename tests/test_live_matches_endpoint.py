@@ -19,7 +19,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
     @patch("app.main.fetch_match_detail")
     @patch("app.main.extract_live_matches")
     @patch("app.main.fetch_page")
-    def test_live_endpoint_reuses_successful_scrape_for_three_seconds(
+    def test_live_endpoint_reuses_successful_scrape_for_sixty_seconds(
         self, fetch_page, extract_live_matches, fetch_match_detail, set_live_match_ids
     ):
         fetch_page.return_value = (object(), None)
@@ -32,8 +32,12 @@ class LiveMatchesEndpointTests(unittest.TestCase):
             "start_time": None,
         }]
 
-        first = self.client.get("/live-matches")
-        second = self.client.get("/live-matches")
+        # Discovery runs every 15 seconds; the provider homepage should not
+        # be scraped again until the 60-second feed cache expires.
+        with patch("app.main.time.time", return_value=1000):
+            first = self.client.get("/live-matches")
+        with patch("app.main.time.time", return_value=1015):
+            second = self.client.get("/live-matches")
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
@@ -96,7 +100,7 @@ class LiveMatchesEndpointTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.get_json(), second.get_json())
-        fetch_match_detail.assert_called_once_with(12345)
+        fetch_match_detail.assert_called_once_with(12345, lightweight=True)
 
 
 if __name__ == "__main__":
