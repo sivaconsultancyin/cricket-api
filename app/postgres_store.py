@@ -531,6 +531,40 @@ def claim_due_events(limit=3, now=None):
         connection.close()
 
 
+def claim_due_match_started_events(limit=3):
+    """Lease only pending match_started events for the direct BigDaddy receiver."""
+    if not database_configured():
+        return []
+    connection = _connect()
+    try:
+        cursor = connection.cursor()
+        cursor.execute("""
+          WITH due AS (
+            SELECT event_id FROM cricket_webhook_outbox
+            WHERE event_type='match_started'
+              AND ((status='PENDING' AND next_attempt_at<=NOW())
+                OR (status='IN_FLIGHT' AND lease_until<NOW()))
+            ORDER BY next_attempt_at,created_at
+            LIMIT %s FOR UPDATE SKIP LOCKED
+          )
+          UPDATE cricket_webhook_outbox o SET status='IN_FLIGHT',
+            lease_until=NOW()+INTERVAL '45 seconds'
+          FROM due WHERE o.event_id=due.event_id
+          RETURNING o.event_id::text,o.match_id,o.sequence,o.envelope,o.attempts
+        """, (max(1, min(20, int(limit))),))
+        rows = cursor.fetchall()
+        connection.commit()
+        return [{
+            "event_id": row[0], "match_id": row[1], "sequence": row[2],
+            "envelope": row[3], "attempts": row[4],
+        } for row in rows]
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def mark_event_delivered(event_id, attempt_number, http_status=202):
     connection = _connect()
     try:
