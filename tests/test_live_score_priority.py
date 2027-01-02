@@ -56,9 +56,10 @@ class DirectLiveScorePriorityTests(unittest.TestCase):
             return object(), full, None
         with patch.object(wsgi.requests, "post", return_value=_Response()) as post,              patch.object(wsgi, "_original_fetch_match_detail", side_effect=provider_fetch),              patch.object(wsgi, "recover_match_data", return_value=full):
             wsgi._push_score_when_changed(123)
-        self.assertEqual(post.call_count, 1)
-        payload = json.loads(gzip.decompress(post.call_args.kwargs["data"]))
+        self.assertEqual(post.call_count, 2)  # strike rate becomes available in the recovered scorecard
+        payload = json.loads(gzip.decompress(post.call_args_list[-1].kwargs["data"]))
         self.assertEqual(payload["score"], "42/1 (5.2 ov)")
+        self.assertIsNotNone(payload["strike_rate"])
 
     def test_same_metrics_are_not_posted_twice(self):
         score = {"status": "Live", "runs": 42, "wickets": 1, "overs": "5.2"}
