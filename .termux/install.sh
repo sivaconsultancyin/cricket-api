@@ -30,6 +30,6 @@ fi
 mkdir -p "$HOME/.config/cricket-api"
 if [ ! -f "$HOME/.config/cricket-api/.env" ]; then
   cp .termux/.env.example "$HOME/.config/cricket-api/.env"
-  echo "Edit $HOME/.config/cricket-api/.env and set BIGDADDY_WEBHOOK_URL and BIGDADDY_WEBHOOK_SECRET."
+  echo "Edit $HOME/.config/cricket-api/.env and set BIGDADDY_SCORE_PUSH_URL and BIGDADDY_SCORE_PUSH_SECRET after the BigDaddy receiver is ready."
 fi
 echo "Install complete. Run: bash .termux/run.sh"
