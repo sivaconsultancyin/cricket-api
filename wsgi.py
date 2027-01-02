@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock, Thread
 
@@ -281,13 +282,31 @@ def local_match_start(match_id):
             teams = fixture_data.get("teams") or []
             team_a = saved_match[4] or (teams[0] if len(teams) > 0 else None)
             team_b = saved_match[5] or (teams[1] if len(teams) > 1 else None)
-            start_payload = {"match_id": str(match_id), "event_type": "match_started",
-                             "team_a": team_a, "team_b": team_b}
-            cursor.execute("UPDATE cricket_matches SET score_collection_started=TRUE, started_at=COALESCE(started_at,NOW()), updated_at=NOW() WHERE match_id=%s",
-                           (str(match_id),))
+            event_id = str(uuid.uuid4())
+            event_sequence = int(saved_match[7] or 0) + 1
+            start_payload = {
+                "match_id": str(match_id), "event_type": "match_started",
+                "event_id": event_id, "sequence": event_sequence,
+                "team_a": team_a, "team_b": team_b,
+            }
+            encoded_payload = base64.b64encode(
+                json.dumps(start_payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            ).decode("ascii")
+            envelope = json.dumps({"payload": encoded_payload}, separators=(",", ":"))
+            cursor.execute("""
+                INSERT INTO cricket_webhook_outbox(
+                    event_id, match_id, sequence, event_type, digest, envelope
+                ) VALUES(%s,%s,%s,'match_started',%s,%s)
+            """, (event_id, str(match_id), event_sequence,
+                  hashlib.sha256(encoded_payload.encode("ascii")).hexdigest(), envelope))
+            cursor.execute("""
+                UPDATE cricket_matches
+                SET score_collection_started=TRUE,
+                    started_at=COALESCE(started_at,NOW()),
+                    event_sequence=%s, updated_at=NOW()
+                WHERE match_id=%s
+            """, (event_sequence, str(match_id)))
         connection.commit()
-        if start_payload is not None:
-            _send_direct_score_payload(start_payload)
     finally:
         connection.close()
     with _discovery_ids_lock:
@@ -749,6 +768,64 @@ def _deliver_pending_webhook(match_id, webhook_url, event_type="live_score", now
     return True
 
 
+def _deliver_pending_match_started_events_once():
+    """Retry durable Start notifications until BigDaddy acknowledges them."""
+    if not _direct_score_push_configured():
+        return 0
+    url = os.environ.get("BIGDADDY_SCORE_PUSH_URL", "").strip()
+    secret = os.environ.get("BIGDADDY_SCORE_PUSH_SECRET", "").strip()
+    events = postgres_store.claim_due_match_started_events(limit=3)
+    delivered = 0
+    for event in events:
+        attempt = int(event["attempts"]) + 1
+        try:
+            encoded = json.loads(event["envelope"])["payload"]
+            timestamp = str(int(time.time()))
+            signature = hmac.new(
+                secret.encode("utf-8"), (timestamp + "." + encoded).encode("ascii"),
+                hashlib.sha256,
+            ).hexdigest()
+            response = requests.post(
+                url,
+                data=gzip.compress(event["envelope"].encode("utf-8")),
+                headers={
+                    "Content-Type": "application/json", "Content-Encoding": "gzip",
+                    "X-Cricket-Timestamp": timestamp,
+                    "X-Cricket-Signature": "sha256=" + signature,
+                    "X-Request-ID": str(event["event_id"]),
+                    "X-Cricket-Event-ID": str(event["event_id"]),
+                    "X-Cricket-Sequence": str(event["sequence"]),
+                },
+                timeout=8,
+            )
+            response.raise_for_status()
+            postgres_store.mark_event_delivered(event["event_id"], attempt, response.status_code)
+            delivered += 1
+            logger.info("BigDaddy match_started outbox delivered match_id=%s", event["match_id"])
+        except Exception as exc:
+            delay = min(5 * (2 ** min(attempt - 1, 8)), 900)
+            postgres_store.mark_event_retry(
+                event["event_id"], attempt, exc, delay,
+                getattr(getattr(exc, "response", None), "status_code", None),
+            )
+            logger.warning(
+                "BigDaddy match_started retry scheduled match_id=%s attempt=%s error=%s",
+                event["match_id"], attempt, exc,
+            )
+    return delivered
+
+
+def _direct_start_outbox_loop():
+    """Drain only durable Start events; do not consume other webhook event types."""
+    logger.info("BigDaddy durable Start-event retry worker started")
+    while True:
+        try:
+            _deliver_pending_match_started_events_once()
+        except Exception:
+            logger.exception("Durable Start-event delivery cycle failed")
+        time.sleep(1.0)
+
+
 def _deliver_due_webhooks_once(webhook_url, now=None, max_workers=3):
     """Deliver due events from PostgreSQL, recovering automatically after restarts."""
     if postgres_store.database_configured():
@@ -1026,6 +1103,11 @@ if BACKGROUND_WORKER_ENABLED:
 
 if _direct_score_push_configured():
     logger.info("BigDaddy direct HTTPS POST enabled")
+    Thread(
+        target=_direct_start_outbox_loop,
+        name="bigdaddy-start-outbox",
+        daemon=True,
+    ).start()
 else:
     logger.info("BigDaddy direct HTTPS POST disabled; configure BIGDADDY_SCORE_PUSH_URL and BIGDADDY_SCORE_PUSH_SECRET")
 
