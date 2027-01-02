@@ -2,7 +2,7 @@
 set -euo pipefail
 pkg update -y
 pkg upgrade -y
-pkg install -y python git postgresql
+pkg install -y python git postgresql libxml2 libxslt clang make pkg-config
 python -m pip install --upgrade pip
 cd "$HOME"
 if [ ! -d cricket-api ]; then
