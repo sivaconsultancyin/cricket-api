@@ -909,7 +909,8 @@ def _queue_live_score_payload(match_id, score):
         if direct_enabled and result.get("push_changed"):
             payload = dict(metrics)
             payload["event_type"] = "live_score"
-            _send_direct_score_payload(payload)
+            if _send_direct_score_payload(payload):
+                postgres_store.mark_direct_score_pushed(match_id, direct_digest)
         logger.info("PostgreSQL score persisted match_id=%s changed=%s direct_push_changed=%s sequence=%s",
                     match_id, result["persisted"], result.get("push_changed"), result["sequence"])
         return bool(result["persisted"] or result.get("push_changed"))
@@ -919,10 +920,13 @@ def _queue_live_score_payload(match_id, score):
     with _webhook_queue_lock:
         if _last_pushed_hashes.get(key) == direct_digest:
             return False
-        _last_pushed_hashes[key] = direct_digest
     payload = dict(metrics)
     payload["event_type"] = "live_score"
-    return _send_direct_score_payload(payload)
+    delivered = _send_direct_score_payload(payload)
+    if delivered:
+        with _webhook_queue_lock:
+            _last_pushed_hashes[key] = direct_digest
+    return delivered
 
 
 def _push_score_when_changed(match_id, *args, **kwargs):
